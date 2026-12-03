@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
-from typing import Any
 
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionMessageParam
 from pydantic import ValidationError
 
 from app.ai.schemas import DeepSeekPolicyOutput
@@ -28,18 +28,22 @@ class VLMClient:
         )
 
     async def extract_text_from_images(self, image_urls: list[str]) -> str:
-        content: list[dict[str, Any]] = [
+        content: list[ChatCompletionContentPartParam] = [
             {
                 "type": "text",
-                "text": "请完整提取以下政策图片中的全部文字、表格、补贴标准、申请条件与办理入口，输出结构化 Markdown。",
+                "text": (
+                    "请完整提取以下政策图片中的全部文字、表格、补贴标准、"
+                    "申请条件与办理入口，输出结构化 Markdown。"
+                ),
             }
         ]
         for url in image_urls[:8]:
             content.append({"type": "image_url", "image_url": {"url": url}})
 
+        messages: list[ChatCompletionMessageParam] = [{"role": "user", "content": content}]
         resp = await self._client.chat.completions.create(
             model=self._model,
-            messages=[{"role": "user", "content": content}],  # type: ignore[list-item]
+            messages=messages,
             temperature=0.0,
         )
         return (resp.choices[0].message.content or "").strip()
@@ -59,7 +63,7 @@ class DeepSeekClient:
         )
 
     async def interpret_policy(self, title: str, raw_content: str) -> DeepSeekPolicyOutput:
-        messages: list[dict[str, str]] = [
+        messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": DEEPSEEK_SYSTEM_PROMPT},
             {
                 "role": "user",
@@ -70,7 +74,7 @@ class DeepSeekClient:
         for _ in range(self._max_retries + 1):
             resp = await self._client.chat.completions.create(
                 model=self._model,
-                messages=messages,  # type: ignore[arg-type]
+                messages=messages,
                 response_format={"type": "json_object"},
                 temperature=0.1,
             )
@@ -83,7 +87,9 @@ class DeepSeekClient:
                 messages.append(
                     {
                         "role": "user",
-                        "content": f"上一次输出的 JSON 校验失败，请修复后重新仅输出合法 JSON：{exc}",
+                        "content": (
+                            f"上一次输出的 JSON 校验失败，请修复后重新仅输出合法 JSON：{exc}"
+                        ),
                     }
                 )
         raise ValueError(f"DeepSeek structured output failed validation: {last_error}")

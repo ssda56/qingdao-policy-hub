@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -18,7 +18,9 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 bearer = HTTPBearer()
 
 
-def require_admin(credentials: HTTPAuthorizationCredentials = Depends(bearer)) -> str:
+def require_admin(
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
+) -> str:
     settings = get_settings()
     try:
         payload = jwt.decode(credentials.credentials, settings.jwt_secret_key, algorithms=["HS256"])
@@ -41,8 +43,8 @@ class ReviewDecision(BaseModel):
 async def review_policy(
     policy_id: int,
     body: ReviewDecision,
-    reviewer: str = Depends(require_admin),
-    db: AsyncSession = Depends(get_db),
+    reviewer: Annotated[str, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, str | int]:
     policy = (await db.execute(select(Policy).where(Policy.id == policy_id))).scalar_one_or_none()
     if policy is None:
@@ -50,9 +52,7 @@ async def review_policy(
 
     from_status = policy.status
     to_status = (
-        PolicyStatus.PUBLISHED.value
-        if body.decision == "APPROVE"
-        else PolicyStatus.REJECTED.value
+        PolicyStatus.PUBLISHED.value if body.decision == "APPROVE" else PolicyStatus.REJECTED.value
     )
     policy.status = to_status
     db.add(

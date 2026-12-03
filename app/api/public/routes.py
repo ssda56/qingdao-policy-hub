@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
@@ -76,7 +76,7 @@ async def _load_published_snapshots(db: AsyncSession) -> list[PublishedPolicySna
 @router.post("/api/public/match")
 async def match_policies(
     payload: QuestionnaireInput,
-    db: AsyncSession = Depends(get_db),
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     snapshots = await _load_published_snapshots(db)
     matched = [asdict(item) for item in snapshots if policy_matches_user(item, payload)]

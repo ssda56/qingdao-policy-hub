@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from urllib.parse import urlsplit
 
 import httpx
@@ -38,10 +39,8 @@ class PoliteRequester:
         if domain in self._warmed_domains:
             return
         home = f"{parts.scheme}://{domain}/"
-        try:
+        with contextlib.suppress(httpx.HTTPError):
             await self._client.get(home)
-        except httpx.HTTPError:
-            pass
         self._warmed_domains.add(domain)
 
     async def fetch_text(self, url: str) -> str:
