@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="mb-8 border-b border-slate-200 pb-6">
+  <h1 class="text-3xl font-bold tracking-tight text-slate-900">青岛青年就业与安居政策匹配</h1>
+  <p class="mt-2 text-slate-600">免登录完成 8 道题，立即匹配符合你条件的就业补贴、创业扶持、人才公寓与保租房政策，并查看 5 板块 AI 预解读。</p>
+</header>
+
+<section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+  <form id="quiz-form" class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">1. 最高学历</span>
+      <select name="education" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2">
+        <option value="associate">大专</option>
+        <option value="bachelor" selected>本科</option>
+        <option value="master">硕士</option>
+        <option value="doctor">博士</option>
+      </select>
+    </label>
+
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">2. 毕业年限（0 为在校生）</span>
+      <input name="graduation_years" type="number" min="0" max="30" value="1" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
+    </label>
+
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">3. 当前状态</span>
+      <select name="employment_status" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2">
+        <option value="student">在校生</option>
+        <option value="job_seeking">待业求职</option>
+        <option value="employed" selected>已在青就业</option>
+        <option value="entrepreneur">自主创业</option>
+        <option value="flexible_self_employed">灵活就业</option>
+      </select>
+    </label>
+
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">4. 在青社保缴纳月数</span>
+      <input name="social_security_months" type="number" min="0" max="600" value="6" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
+    </label>
+
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">5. 青岛市户籍</span>
+      <select name="has_qingdao_hukou" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2">
+        <option value="true" selected>是</option>
+        <option value="false">否</option>
+      </select>
+    </label>
+
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">6. 在青无自有住房</span>
+      <select name="has_no_local_housing" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2">
+        <option value="true" selected>无自有住房</option>
+        <option value="false">已有自有住房</option>
+      </select>
+    </label>
+
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">7. 年龄（周岁）</span>
+      <input name="age" type="number" min="16" max="70" value="24" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
+    </label>
+
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">8. 重点关注方向</span>
+      <select name="category" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2">
+        <option value="">全部政策</option>
+        <option value="employment">就业补贴</option>
+        <option value="entrepreneurship">创业扶持</option>
+        <option value="housing_subsidy">住房/生活补贴</option>
+        <option value="rental_housing">人才公寓与保租房</option>
+      </select>
+    </label>
+
+    <div class="sm:col-span-2">
+      <button type="submit" class="w-full rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white hover:bg-blue-800">
+        立即匹配符合条件的政策
+      </button>
+    </div>
+  </form>
+</section>
+
+<section id="results" class="mt-8 space-y-4"></section>
+
+<script>
+const form = document.getElementById("quiz-form");
+const results = document.getElementById("results");
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(form);
+  const cat = fd.get("category");
+  const payload = {
+    education: fd.get("education"),
+    graduation_years: Number(fd.get("graduation_years")),
+    employment_status: fd.get("employment_status"),
+    social_security_months: Number(fd.get("social_security_months")),
+    has_qingdao_hukou: fd.get("has_qingdao_hukou") === "true",
+    has_no_local_housing: fd.get("has_no_local_housing") === "true",
+    age: Number(fd.get("age")),
+    categories: cat ? [cat] : [],
+  };
+  results.innerHTML = '<p class="text-sm text-slate-500">正在匹配政策...</p>';
+  const resp = await fetch("/api/public/match", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await resp.json();
+  if (!data.items || data.items.length === 0) {
+    results.innerHTML = '<p class="rounded-lg border border-slate-200 bg-white p-5 text-slate-600">暂未匹配到已发布政策，可先在后台审核上线政策数据。</p>';
+    return;
+  }
+  results.innerHTML = data.items.map((item) => `
+    <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div class="flex items-start justify-between gap-4">
+        <h2 class="text-lg font-bold text-slate-900">${item.title}</h2>
+        <a href="${item.original_url}" target="_blank" rel="noopener noreferrer" class="shrink-0 text-sm font-medium text-blue-700 underline">官方原文</a>
+      </div>
+      <dl class="mt-4 space-y-2 text-sm text-slate-700">
+        <div><dt class="font-semibold text-slate-900">一句话看懂</dt><dd>${item.one_line_summary}</dd></div>
+        <div><dt class="font-semibold text-slate-900">能领多少钱/福利</dt><dd>${item.benefits}</dd></div>
+        <div><dt class="font-semibold text-slate-900">硬性门槛</dt><dd>${(item.hard_requirements || []).join("；")}</dd></div>
+        <div><dt class="font-semibold text-slate-900">办理入口与流程</dt><dd>${item.apply_process}</dd></div>
+        <div><dt class="font-semibold text-slate-900">注意事项</dt><dd>${(item.precautions || []).join("；")}</dd></div>
+      </dl>
+    </article>
+  `).join("");
+});
+</script>
+{% endblock %}
