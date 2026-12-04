@@ -5,6 +5,13 @@
 1. **青岛政务网 · 人社人才服务与青年就业创业专栏**：覆盖高校毕业生住房补贴、一次性创业补贴、小微企业就业补贴及青年人才举措。
 2. **青岛市住房保障和租赁服务监管平台（`zhufang.qingdao.gov.cn`）**：覆盖租赁型人才住房与保障性租赁住房配租公告及政策法规。
 
+## Implemented Seed Registry
+
+| source_key | 入口 | 列表选择器 | 标题/日期选择器 | 分类 |
+| :--- | :--- | :--- | :--- | :--- |
+| `qingdao_zhufang_rczf` | `https://zhufang.qingdao.gov.cn/rczf/` | `div.event-content h4` | `a` / 无 | `rental_housing` |
+| `qingdao_hrss_jycy` | `https://hrss.qingdao.gov.cn/zq_47/jycy_47/tzgg_47/` | `div.zjk.zcfgm div.listChangeDiv a` | `a[title]` / `em` | `employment` |
+
 ## Multimodal Extraction Rules
 
 - `cleaned_text_len >= 150`: classify as `TEXT`, send directly to DeepSeek.

@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from time import monotonic
+from urllib.parse import urljoin, urlsplit
+
+import structlog
+from bs4 import BeautifulSoup
+from bs4.element import Tag
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.collectors.dedup import (
+    compute_content_hash,
+    compute_dedup_key,
+    compute_url_hash,
+    normalize_url,
+)
+from app.collectors.requester import PoliteRequester
+from app.core.config import get_settings
+from app.db.models import CollectorRun, Policy, PolicySource, PolicyStatus
+from app.extractors.multimodal import MultimodalExtractor
+
+logger = structlog.get_logger(__name__)
+
+DATE_RE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})")
+DATE_SUFFIX_RE = re.compile(r"\s*[\[【(（]?\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?[\]】)）]?\s*$")
+
+
+@dataclass(frozen=True)
+class PolicyLink:
+    title: str
+    url: str
+    published_at: datetime | None
+
+
+@dataclass
+class CollectionReport:
+    sources_processed: int = 0
+    fetched_count: int = 0
+    created_count: int = 0
+    updated_count: int = 0
+    skipped_count: int = 0
+    failed_items: int = 0
+    failed_sources: int = 0
+    policy_ids: list[int] = field(default_factory=list)
+    duration_ms: int = 0
+
+
+def _keyword_list(raw: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
+
+
+def _extract_title(item: Tag, link: Tag, title_selector: str | None) -> str:
+    title_attr = link.get("title")
+    if title_attr:
+        title = str(title_attr)
+    else:
+        title_node = item.select_one(title_selector) if title_selector else None
+        title = (title_node or link).get_text(" ", strip=True)
+    return DATE_SUFFIX_RE.sub("", " ".join(title.split())).strip()
+
+
+def _extract_date(item: Tag, date_selector: str | None) -> datetime | None:
+    node = item.select_one(date_selector) if date_selector else None
+    text = node.get_text(" ", strip=True) if node is not None else item.get_text(" ", strip=True)
+    match = DATE_RE.search(text)
+    if match is None:
+        return None
+    year, month, day = (int(value) for value in match.groups())
+    try:
+        return datetime(year, month, day)
+    except ValueError:
+        return None
+
+
+def parse_source_links(
+    html: str,
+    source: PolicySource,
+    keywords: tuple[str, ...],
+    excluded_keywords: tuple[str, ...] = (),
+) -> list[PolicyLink]:
+    """Parse a declarative source into keyword-filtered, in-page deduplicated links."""
+    soup = BeautifulSoup(html, "lxml")
+    links: list[PolicyLink] = []
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
+    for item in soup.select(source.list_selector):
+        if not isinstance(item, Tag):
+            continue
+        link = item if item.name == "a" else item.find("a", href=True)
+        if not isinstance(link, Tag):
+            continue
+        href = str(link.get("href", "")).strip()
+        if not href or href.startswith(("javascript:", "#")):
+            continue
+        url = normalize_url(urljoin(source.base_url, href))
+        if urlsplit(url).scheme not in {"http", "https"}:
+            continue
+        title = _extract_title(item, link, source.title_selector)
+        if not title:
+            continue
+        if keywords and not any(keyword in title for keyword in keywords):
+            continue
+        if any(keyword in title for keyword in excluded_keywords):
+            continue
+        url_hash = compute_url_hash(url)
+        dedup_key = compute_dedup_key(title)
+        if url_hash in seen_urls or dedup_key in seen_titles:
+            continue
+        seen_urls.add(url_hash)
+        seen_titles.add(dedup_key)
+        links.append(
+            PolicyLink(
+                title=title,
+                url=url,
+                published_at=_extract_date(item, source.date_selector),
+            )
+        )
+    return links
+
+
+class PolicyCollector:
+    """Declarative collector that persists policy rows and per-source run logs."""
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        requester: PoliteRequester,
+        extractor: MultimodalExtractor,
+        keywords: tuple[str, ...] | None = None,
+        excluded_keywords: tuple[str, ...] | None = None,
+    ) -> None:
+        settings = get_settings()
+        self._session = session
+        self._requester = requester
+        self._extractor = extractor
+        self._keywords = keywords or _keyword_list(settings.collector_keywords)
+        self._excluded = excluded_keywords or _keyword_list(settings.collector_excluded_keywords)
+
+    async def collect(self, limit: int) -> CollectionReport:
+        report = CollectionReport()
+        if limit <= 0:
+            return report
+        started = monotonic()
+        remaining = limit
+        sources = (
+            (
+                await self._session.execute(
+                    select(PolicySource)
+                    .where(PolicySource.is_enabled.is_(True))
+                    .order_by(PolicySource.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for source in sources:
+            if remaining <= 0:
+                break
+            report.sources_processed += 1
+            run = CollectorRun(
+                source_id=source.id,
+                status="RUNNING",
+                fetched_count=0,
+                new_count=0,
+                vlm_triggered_count=0,
+                duration_ms=0,
+                started_at=datetime.now(),
+            )
+            self._session.add(run)
+            await self._session.flush()
+            source_started = monotonic()
+            item_errors: list[str] = []
+            try:
+                html = await self._requester.fetch_text(source.base_url)
+                links = parse_source_links(
+                    html,
+                    source,
+                    self._keywords,
+                    self._excluded,
+                )
+                run.fetched_count = len(links)
+                report.fetched_count += len(links)
+                for link in links:
+                    if remaining <= 0:
+                        break
+                    try:
+                        detail_html = await self._requester.fetch_text(link.url)
+                        document = await self._extractor.extract(detail_html, link.url)
+                    except Exception as exc:
+                        report.failed_items += 1
+                        item_errors.append(f"{link.url}: {type(exc).__name__}: {exc}")
+                        logger.warning(
+                            "policy_detail_failed",
+                            source_key=source.source_key,
+                            url=link.url,
+                            error=type(exc).__name__,
+                        )
+                        continue
+                    content_hash = compute_content_hash(document.plain_text)
+                    url_hash = compute_url_hash(link.url)
+                    dedup_key = compute_dedup_key(link.title)
+                    existing = (
+                        (
+                            await self._session.execute(
+                                select(Policy)
+                                .where(
+                                    or_(
+                                        Policy.url_hash == url_hash,
+                                        Policy.dedup_key == dedup_key,
+                                    )
+                                )
+                                .limit(1)
+                            )
+                        )
+                        .scalars()
+                        .first()
+                    )
+                    if existing is not None and existing.content_hash == content_hash:
+                        report.skipped_count += 1
+                        continue
+                    if existing is None:
+                        policy = Policy(
+                            source_id=source.id,
+                            url_hash=url_hash,
+                            dedup_key=dedup_key,
+                            title=link.title,
+                            original_url=link.url,
+                            content_type=document.content_type.value,
+                            media_urls=list(document.media_urls),
+                            raw_content=document.plain_text,
+                            content_hash=content_hash,
+                            status=PolicyStatus.DISCOVERED.value,
+                        )
+                        self._session.add(policy)
+                        await self._session.flush()
+                        run.new_count = (run.new_count or 0) + 1
+                        report.created_count += 1
+                    else:
+                        existing.source_id = source.id
+                        existing.url_hash = url_hash
+                        existing.dedup_key = dedup_key
+                        existing.title = link.title
+                        existing.original_url = link.url
+                        existing.content_type = document.content_type.value
+                        existing.media_urls = list(document.media_urls)
+                        existing.raw_content = document.plain_text
+                        existing.content_hash = content_hash
+                        existing.status = PolicyStatus.DISCOVERED.value
+                        await self._session.flush()
+                        policy = existing
+                        report.updated_count += 1
+                    report.policy_ids.append(policy.id)
+                    remaining -= 1
+                    if document.needs_vlm:
+                        run.vlm_triggered_count = (run.vlm_triggered_count or 0) + 1
+                if item_errors:
+                    run.status = "PARTIAL"
+                    run.error_message = "; ".join(item_errors)[:2000]
+                else:
+                    run.status = "SUCCESS"
+                source.last_success_at = datetime.now()
+                source.consecutive_failures = 0
+            except Exception as exc:
+                run.status = "FAILED"
+                run.error_message = f"{type(exc).__name__}: {exc}"[:2000]
+                source.consecutive_failures = (source.consecutive_failures or 0) + 1
+                report.failed_sources += 1
+                logger.warning(
+                    "source_collection_failed",
+                    source_key=source.source_key,
+                    error=type(exc).__name__,
+                )
+            finally:
+                run.duration_ms = int((monotonic() - source_started) * 1000)
+                await self._session.commit()
+        report.duration_ms = int((monotonic() - started) * 1000)
+        return report

@@ -40,7 +40,10 @@ class Settings(BaseSettings):
     vlm_api_key: str = ""
     vlm_model: str = ""
     vlm_timeout_seconds: float = 60.0
+    vlm_max_concurrency: int = 3
     multimodal_min_text_chars: int = 150
+    collector_keywords: str = "青年,高校,毕业生,就业,创业,住房,租赁,补贴,人才,保障,配租"
+    collector_excluded_keywords: str = "评审,采购,成交,废标,招标,培训项目,情况表,名单,选房,排序"
 
     # Admin JWT auth
     admin_username: str = "admin"
