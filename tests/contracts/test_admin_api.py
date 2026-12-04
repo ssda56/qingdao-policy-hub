@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 from app.api.admin import routes as admin_routes
 from app.api.public import routes as public_routes
 from app.db.models import (
+    EmailDispatchLog,
+    EmailSubscription,
     Policy,
     PolicyAIInterpretation,
     PolicyAuditLog,
@@ -185,7 +187,14 @@ async def test_update_tags_then_approve_writes_audit_and_invalidates_cache(
     assert any(getattr(item, "action", None) == "EDIT_INTERPRETATION" for item in session.added)
 
     cache_mock.reset_mock()
-    review_session = FakeSession([FakeResult(scalar=policy), FakeResult(scalar=interpretation)])
+    review_session = FakeSession(
+        [
+            FakeResult(scalar=policy),
+            FakeResult(scalar=interpretation),
+            FakeResult(rows=[]),
+            FakeResult(rows=[]),
+        ]
+    )
     result = await admin_routes.review_policy(
         7,
         admin_routes.ReviewDecision(decision="APPROVE", comment="内容核对无误"),
@@ -325,3 +334,50 @@ async def test_reject_older_batches_rejects_only_older_and_writes_audit() -> Non
     assert audit.from_status == PolicyStatus.PENDING_REVIEW.value
     assert audit.to_status == PolicyStatus.REJECTED.value
     assert "2026年第四十四批" in (audit.comment or "")
+
+
+@pytest.mark.asyncio
+async def test_approval_enqueues_matching_active_subscriptions_once() -> None:
+    policy = _policy()
+    interpretation = _interpretation()
+    all_sub = EmailSubscription(
+        id=1,
+        email="all@example.com",
+        categories=[],
+        unsubscribe_token="a" * 64,
+        is_active=True,
+    )
+    matching_sub = EmailSubscription(
+        id=2,
+        email="housing@example.com",
+        categories=["rental_housing"],
+        unsubscribe_token="b" * 64,
+        is_active=True,
+    )
+    other_sub = EmailSubscription(
+        id=3,
+        email="jobs@example.com",
+        categories=["employment"],
+        unsubscribe_token="c" * 64,
+        is_active=True,
+    )
+    session = FakeSession(
+        [
+            FakeResult(scalar=policy),
+            FakeResult(scalar=interpretation),
+            FakeResult(rows=[all_sub, matching_sub, other_sub]),
+            FakeResult(rows=[2]),
+        ]
+    )
+    result = await admin_routes.review_policy(
+        7,
+        admin_routes.ReviewDecision(decision="APPROVE", comment=None),
+        "admin",
+        session,  # type: ignore[arg-type]
+    )
+    assert result["status"] == PolicyStatus.PUBLISHED.value
+    dispatches = [item for item in session.added if isinstance(item, EmailDispatchLog)]
+    assert len(dispatches) == 1
+    assert dispatches[0].policy_id == 7
+    assert dispatches[0].subscription_id == 1
+    assert dispatches[0].status == "PENDING"

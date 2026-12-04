@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>{{ policy.title }}</title></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0f172a;">
+  <div style="max-width:640px;margin:0 auto;padding:24px 16px;">
+    <div style="background:#1d4ed8;color:#ffffff;padding:24px;border-radius:16px 16px 0 0;">
+      <p style="margin:0;font-size:12px;letter-spacing:2px;opacity:.8;">青岛青年政策通</p>
+      <h1 style="margin:8px 0 0;font-size:22px;line-height:1.4;">{{ policy.title }}</h1>
+    </div>
+    <div style="background:#ffffff;padding:24px;border-radius:0 0 16px 16px;">
+      <p style="margin:0 0 16px;font-size:15px;line-height:1.7;">{{ interpretation.one_line_summary }}</p>
+      <h2 style="font-size:15px;margin:20px 0 6px;">能获得什么</h2>
+      <p style="margin:0;font-size:14px;line-height:1.7;">{{ interpretation.benefits }}</p>
+      <h2 style="font-size:15px;margin:20px 0 6px;">硬性门槛</h2>
+      <ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.7;">
+        {% for item in interpretation.hard_requirements %}<li>{{ item }}</li>{% endfor %}
+      </ul>
+      <h2 style="font-size:15px;margin:20px 0 6px;">办理流程</h2>
+      <p style="margin:0;font-size:14px;line-height:1.7;white-space:pre-wrap;">{{ interpretation.apply_process }}</p>
+      {% if interpretation.precautions %}
+      <h2 style="font-size:15px;margin:20px 0 6px;">注意事项</h2>
+      <ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.7;">
+        {% for item in interpretation.precautions %}<li>{{ item }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      <p style="margin:24px 0;">
+        <a href="{{ policy.original_url }}" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:14px;">查看官方原文</a>
+      </p>
+      <p style="margin:20px 0 0;font-size:12px;line-height:1.6;color:#64748b;">你收到这封邮件是因为订阅了青岛青年政策提醒。<a href="{{ unsubscribe_url }}" style="color:#475569;">一键退订</a></p>
+    </div>
+  </div>
+</body>
+</html>

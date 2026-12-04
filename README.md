@@ -48,3 +48,4 @@ uv run pytest -q
 - [ARCHITECTURE.md](ARCHITECTURE.md)：四阶段解耦架构、状态机、MySQL 8.4 库表与韩国/香港部署拓扑。
 - [CONTRIBUTING.md](CONTRIBUTING.md)：开发环境配置、代码规范与完整验证矩阵。
 - [docs/policy-sources.md](docs/policy-sources.md)：青岛市官方数据源与多模态提取阈值说明。
+- [docs/deployment.md](docs/deployment.md)：韩国 Azure 2C4G、Caddy、Worker 与香港 MySQL 部署步骤。

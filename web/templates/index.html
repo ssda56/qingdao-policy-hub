@@ -93,6 +93,32 @@
   </div>
 </section>
 
+<section class="mt-8 rounded-2xl border border-blue-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="subscribe-title">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h2 id="subscribe-title" class="text-lg font-bold">新政策上线邮件提醒</h2>
+      <p class="mt-1 text-sm text-slate-500">只发送经过人工审核并正式发布的政策，可随时一键退订。</p>
+    </div>
+    <span class="rounded-full bg-blue-50 px-3 py-1 text-xs text-blue-700">不打扰，可退订</span>
+  </div>
+  <form id="subscribe-form" class="mt-4 space-y-3">
+    <label class="block text-sm font-medium text-slate-700">邮箱
+      <input id="subscribe-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5 sm:max-w-md" />
+    </label>
+    <fieldset>
+      <legend class="text-sm font-medium text-slate-700">关注方向（不选表示全部）</legend>
+      <div class="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm text-slate-600">
+        <label><input type="checkbox" name="subscribe-category" value="employment"> 就业补贴</label>
+        <label><input type="checkbox" name="subscribe-category" value="entrepreneurship"> 创业扶持</label>
+        <label><input type="checkbox" name="subscribe-category" value="housing_subsidy"> 住房/生活补贴</label>
+        <label><input type="checkbox" name="subscribe-category" value="rental_housing"> 人才住房与保租房</label>
+      </div>
+    </fieldset>
+    <button id="subscribe-button" type="submit" class="rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-wait disabled:bg-blue-400">订阅提醒</button>
+    <p id="subscribe-message" class="min-h-5 text-sm text-slate-600" role="status"></p>
+  </form>
+</section>
+
 <script>
 const form = document.getElementById("quiz-form");
 const results = document.getElementById("results");
@@ -221,6 +247,32 @@ function showEmpty(message) {
   box.appendChild(element("p", "mt-2 text-xs text-slate-400", "可以调整关注方向，或等待管理员审核发布更多政策。"));
   results.replaceChildren(box);
 }
+
+const subscribeForm = document.getElementById("subscribe-form");
+const subscribeMessage = document.getElementById("subscribe-message");
+const subscribeButton = document.getElementById("subscribe-button");
+
+subscribeForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  subscribeButton.disabled = true;
+  subscribeMessage.textContent = "正在保存订阅...";
+  const email = document.getElementById("subscribe-email").value.trim();
+  const categories = Array.from(document.querySelectorAll("input[name='subscribe-category']:checked")).map((box) => box.value);
+  try {
+    const response = await fetch("/api/public/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, categories }),
+    });
+    if (!response.ok) throw new Error("订阅请求失败");
+    subscribeMessage.textContent = "订阅成功。新政策审核上线后会通过邮件提醒你。";
+    subscribeForm.reset();
+  } catch (error) {
+    subscribeMessage.textContent = "订阅暂时不可用，请稍后重试。";
+  } finally {
+    subscribeButton.disabled = false;
+  }
+});
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();

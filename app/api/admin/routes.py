@@ -32,6 +32,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.matching.engine import invalidate_policy_cache
+from app.notifiers.email_notifier import enqueue_policy_notifications
 from app.pipeline import apply_interpretation, mark_ai_failed, mark_ai_processing
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -420,7 +421,9 @@ async def review_policy(
     )
     policy.status = to_status
     if body.decision == "APPROVE":
+        assert interpretation is not None
         policy.published_at = datetime.now()
+        await enqueue_policy_notifications(db, policy.id, interpretation.category)
     db.add(
         PolicyAuditLog(
             policy_id=policy.id,

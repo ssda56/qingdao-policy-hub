@@ -1,0 +1,22 @@
+青岛青年政策通
+
+{{ policy.title }}
+
+{{ interpretation.one_line_summary }}
+
+【能获得什么】
+{{ interpretation.benefits }}
+
+【硬性门槛】
+{% for item in interpretation.hard_requirements %}- {{ item }}
+{% endfor %}
+【办理流程】
+{{ interpretation.apply_process }}
+{% if interpretation.precautions %}
+【注意事项】
+{% for item in interpretation.precautions %}- {{ item }}
+{% endfor %}
+{% endif %}
+官方原文：{{ policy.original_url }}
+
+一键退订：{{ unsubscribe_url }}
