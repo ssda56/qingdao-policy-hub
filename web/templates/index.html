@@ -1,12 +1,35 @@
 {% extends "base.html" %}
 {% block content %}
-<header class="mb-8 overflow-hidden rounded-3xl bg-gradient-to-br from-blue-800 via-blue-700 to-cyan-600 px-6 py-8 text-white shadow-lg sm:px-10">
+<style>
+  .print-only { display: none; }
+  @media print {
+    @page { size: A4; margin: 12mm; }
+    body { background: #ffffff !important; color: #000000 !important; }
+    main { max-width: none !important; margin: 0 !important; padding: 0 !important; }
+    .print-hide { display: none !important; }
+    .print-only { display: block !important; }
+    #print-summary { display: block !important; margin-bottom: 14pt; }
+    #results { margin-top: 0 !important; }
+    .policy-card { break-inside: avoid !important; page-break-inside: avoid !important; box-shadow: none !important; border: 1px solid #cbd5e1 !important; margin-bottom: 12pt !important; }
+    .policy-card a { color: #000000 !important; text-decoration: none !important; }
+    .official-url-text, .print-history { display: block !important; }
+    .series-history { display: none !important; }
+  }
+</style>
+<header class="print-hide mb-8 overflow-hidden rounded-3xl bg-gradient-to-br from-blue-800 via-blue-700 to-cyan-600 px-6 py-8 text-white shadow-lg sm:px-10">
   <p class="text-sm font-semibold uppercase tracking-[0.25em] text-blue-100">Qingdao Youth Policy Hub</p>
   <h1 class="mt-3 max-w-2xl text-3xl font-bold tracking-tight sm:text-4xl">找到适合你的青岛青年政策</h1>
   <p class="mt-3 max-w-2xl text-sm leading-6 text-blue-50">免登录完成 8 道题，立即匹配就业补贴、创业扶持、人才住房与保障性租赁住房政策，并查看结构化的 5 板块解读。</p>
 </header>
 
-<section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+<section id="print-summary" class="print-only">
+  <h1 class="text-2xl font-bold">青岛青年政策匹配报告</h1>
+  <p class="mt-2 text-sm text-slate-600">导出日期：<span id="print-date"></span></p>
+  <h2 class="mt-4 text-base font-semibold">本次填写的个人条件</h2>
+  <ul id="print-conditions" class="mt-2 grid list-disc gap-1 pl-5 text-sm text-slate-700 sm:grid-cols-2"></ul>
+</section>
+
+<section class="print-hide rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
   <div class="mb-5 flex items-end justify-between gap-3">
     <div>
       <h2 class="text-lg font-bold">先了解你的情况</h2>
@@ -93,7 +116,7 @@
   </div>
 </section>
 
-<section class="mt-8 rounded-2xl border border-blue-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="subscribe-title">
+<section class="print-hide mt-8 rounded-2xl border border-blue-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="subscribe-title">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
       <h2 id="subscribe-title" class="text-lg font-bold">新政策上线邮件提醒</h2>
@@ -151,6 +174,33 @@ function formatDate(value, fallback) {
   return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
+function questionnaireSummary(fd) {
+  const education = { associate: "大专", bachelor: "本科", master: "硕士", doctor: "博士" }[fd.get("education")] || "未填写";
+  const status = { student: "在校生", job_seeking: "待业求职", employed: "已在青就业", entrepreneur: "自主创业", flexible_self_employed: "灵活就业" }[fd.get("employment_status")] || "未填写";
+  const selectedCategory = fd.get("category");
+  const direction = selectedCategory ? categoryLabel(selectedCategory) : "全部政策";
+  const graduation = Number(fd.get("graduation_years"));
+  return [
+    "最高学历：" + education,
+    "毕业年限：" + (graduation === 0 ? "在校生" : graduation + " 年"),
+    "当前状态：" + status,
+    "在青社保：" + Number(fd.get("social_security_months")) + " 个月",
+    "青岛户籍：" + (fd.get("has_qingdao_hukou") === "true" ? "是" : "否"),
+    "在青无自有住房：" + (fd.get("has_no_local_housing") === "true" ? "是" : "否"),
+    "年龄：" + Number(fd.get("age")) + " 周岁",
+    "关注方向：" + direction,
+  ];
+}
+
+function updatePrintSummary(fd) {
+  const list = document.getElementById("print-conditions");
+  list.replaceChildren();
+  for (const line of questionnaireSummary(fd)) list.appendChild(element("li", "", line));
+  document.getElementById("print-date").textContent = new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+  }).format(new Date());
+}
+
 function addSection(parent, title, body) {
   const section = element("div", "rounded-lg bg-slate-50 px-4 py-3");
   section.appendChild(element("dt", "text-sm font-semibold text-slate-900", title));
@@ -171,7 +221,8 @@ function addListSection(parent, title, items) {
 function buildSeriesHistory(item) {
   const otherBatches = item.other_batches || [];
   if (!otherBatches.length) return null;
-  const details = element("details", "mt-3 rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3 text-sm");
+  const wrapper = element("div", "mt-3");
+  const details = element("details", "series-history rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3 text-sm");
   details.appendChild(element("summary", "cursor-pointer font-semibold text-blue-800", "查看历史批次（" + otherBatches.length + "）"));
   const list = element("ul", "mt-3 space-y-3");
   for (const batch of otherBatches) {
@@ -196,11 +247,26 @@ function buildSeriesHistory(item) {
     list.appendChild(row);
   }
   details.appendChild(list);
-  return details;
+  wrapper.appendChild(details);
+
+  const printHistory = element("div", "print-history print-only mt-2 rounded-lg border border-slate-200 p-3 text-xs");
+  printHistory.appendChild(element("p", "font-semibold", "历史批次摘要（共 " + otherBatches.length + " 条）"));
+  for (const batch of otherBatches) {
+    const line = element("p", "mt-1 break-all", [
+      batch.title || "未命名政策",
+      batch.batch_label ? "批次：" + batch.batch_label : null,
+      "发布：" + formatDate(batch.published_at, "以官方为准"),
+      "截止：" + formatDate(batch.deadline_at, "长期有效/以官方为准"),
+      "原文：" + (safeHttpUrl(batch.original_url) || batch.original_url || "未提供"),
+    ].filter(Boolean).join("；"));
+    printHistory.appendChild(line);
+  }
+  wrapper.appendChild(printHistory);
+  return wrapper;
 }
 
 function buildCard(item) {
-  const article = element("article", "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6");
+  const article = element("article", "policy-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6");
   const header = element("div", "flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4");
   const heading = element("div", "min-w-0");
   heading.appendChild(element("p", "text-xs font-semibold uppercase tracking-wider text-blue-700", categoryLabel(item.category)));
@@ -220,6 +286,9 @@ function buildCard(item) {
   dates.appendChild(element("span", "", "发布：" + formatDate(item.published_at, "以官方为准")));
   dates.appendChild(element("span", "", "截止：" + formatDate(item.deadline_at, "长期有效/以官方为准")));
   article.appendChild(dates);
+  if (sourceUrl) {
+    article.appendChild(element("p", "official-url-text print-only mt-2 break-all text-xs text-slate-600", "官方原文：" + sourceUrl));
+  }
 
   const batchCount = Number(item.batch_count || 1);
   if (batchCount > 1) {
@@ -302,9 +371,15 @@ form.addEventListener("submit", async (event) => {
       showEmpty("暂未匹配到已发布政策。");
       return;
     }
+    updatePrintSummary(fd);
+    const toolbar = element("div", "print-hide flex justify-end");
+    const exportButton = element("button", "rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-100", "一键导出 PDF 报告");
+    exportButton.type = "button";
+    exportButton.addEventListener("click", () => window.print());
+    toolbar.appendChild(exportButton);
     const cards = element("div", "space-y-4");
     for (const item of data.items) cards.appendChild(buildCard(item));
-    results.replaceChildren(cards);
+    results.replaceChildren(toolbar, cards);
   } catch (error) {
     showEmpty("匹配暂时不可用，请稍后重试。");
   } finally {
