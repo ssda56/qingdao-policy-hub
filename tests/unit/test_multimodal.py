@@ -9,6 +9,7 @@ from app.db.models import ContentType
 from app.extractors.multimodal import (
     MultimodalExtractor,
     extract_detail_assets,
+    extract_policy_validity,
 )
 
 
@@ -105,3 +106,29 @@ async def test_scanned_pdf_is_rendered_and_routed_to_vlm(monkeypatch: pytest.Mon
     assert document.media_urls == ["https://example.gov.cn/a.pdf"]
     assert vlm.calls == [["data:image/png;base64,AAAA"]]
     assert "扫描件识别正文" in document.plain_text
+
+
+def test_validity_metadata_table_marks_invalid() -> None:
+    html = """
+    <table class="gov-meta">
+      <tr><th>有效性</th><td>失效</td></tr>
+      <tr><td>文件状态</td><td>已废止</td></tr>
+    </table>
+    <p>正文</p>
+    """
+    validity = extract_policy_validity(html, "青岛市高校毕业生就业补贴公告")
+    assert validity.is_invalid is True
+    assert validity.field == "有效性"
+    assert validity.value == "失效"
+
+
+def test_validity_metadata_effective_is_not_invalid() -> None:
+    html = "<table><tr><th>有效性</th><td>有效</td></tr></table>"
+    validity = extract_policy_validity(html, "青岛市青年人才政策")
+    assert validity.is_invalid is False
+
+
+def test_validity_title_explicitly_marks_invalid() -> None:
+    validity = extract_policy_validity("<p>正文</p>", "关于某政策已废止的通知")
+    assert validity.is_invalid is True
+    assert validity.field == "标题"

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import re
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
@@ -23,6 +24,16 @@ ATTACHMENT_SUFFIXES = (".pdf", ".docx")
 MAX_ATTACHMENTS = 5
 MAX_PDF_PAGES_TO_VLM = 4
 SCANNED_PDF_MIN_TEXT_CHARS = 100
+VALIDITY_FIELDS = ("有效性", "时效性", "文件状态")
+INVALID_STATUS_VALUES = ("失效", "已失效", "废止", "已废止", "过期", "已过期")
+INVALID_TITLE_VALUES = ("已废止", "已失效")
+
+
+@dataclass(frozen=True)
+class PolicyValidity:
+    is_invalid: bool
+    field: str | None = None
+    value: str | None = None
 
 
 @dataclass(frozen=True)
@@ -31,6 +42,35 @@ class ExtractedDocument:
     plain_text: str
     media_urls: list[str]
     needs_vlm: bool
+
+
+def extract_policy_validity(html: str, title: str = "") -> PolicyValidity:
+    """Parse Qingdao page metadata before body cleaning/VLM routing."""
+    if any(token in title for token in INVALID_TITLE_VALUES):
+        return PolicyValidity(True, field="标题", value=title)
+
+    soup = BeautifulSoup(html, "lxml")
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+
+    for row in soup.find_all("tr"):
+        cells = [cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])]
+        for index, cell in enumerate(cells[:-1]):
+            for field in VALIDITY_FIELDS:
+                if field in cell:
+                    value = cells[index + 1]
+                    if any(token in value for token in INVALID_STATUS_VALUES):
+                        return PolicyValidity(True, field=field, value=value)
+
+    page_text = " ".join(soup.get_text(" ", strip=True).split())
+    for field in VALIDITY_FIELDS:
+        match = re.search(
+            rf"{field}\s*[:：]?\s*(失效|已失效|废止|已废止|过期|已过期)",
+            page_text,
+        )
+        if match is not None:
+            return PolicyValidity(True, field=field, value=match.group(1))
+    return PolicyValidity(False)
 
 
 def extract_detail_assets(

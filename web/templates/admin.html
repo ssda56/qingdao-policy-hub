@@ -62,6 +62,7 @@
               <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span id="detail-status" class="rounded-full bg-slate-100 px-2 py-1 font-semibold"></span>
                 <span id="detail-type"></span>
+                <span id="detail-series"></span>
                 <span id="detail-dates"></span>
               </div>
             </div>
@@ -140,6 +141,7 @@
             <div class="mt-4 flex flex-wrap gap-2">
               <button id="save-button" class="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">保存微调</button>
               <button id="unpublish-button" class="hidden rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100">撤销发布</button>
+              <button id="batch-reject-button" class="hidden rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-100">批量驳回同系列旧批次</button>
               <button id="retry-button" class="hidden rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800">重试 AI 预解读</button>
             </div>
             </section>
@@ -287,7 +289,7 @@
         title.textContent = policy.title;
         const meta = document.createElement("p");
         meta.className = "mt-1 text-xs text-slate-500";
-        meta.textContent = statusLabel(policy.status) + (policy.category ? " · " + categoryLabel(policy.category) : "");
+        meta.textContent = statusLabel(policy.status) + (policy.category ? " · " + categoryLabel(policy.category) : "") + (policy.batch_label ? " · 批次：" + policy.batch_label : "");
         button.appendChild(title);
         button.appendChild(meta);
         button.addEventListener("click", () => loadPolicy(policy.id));
@@ -347,6 +349,7 @@
       setText("detail-title", policy.title);
       setText("detail-status", statusLabel(policy.status));
       setText("detail-type", policy.content_type);
+      setText("detail-series", policy.batch_label ? "系列批次：" + policy.batch_label : "");
       setText("detail-dates", (policy.published_at ? "发布 " + policy.published_at.slice(0, 10) + " " : "") + (policy.deadline_at ? "截止 " + policy.deadline_at.slice(0, 10) : ""));
       setText("detail-raw", policy.raw_content);
       setText("detail-model", policy.interpretation ? "模型 " + policy.interpretation.model_name : "");
@@ -373,6 +376,10 @@
       }
       byId("save-button").disabled = !policy.interpretation || policy.status !== "PENDING_REVIEW";
       byId("unpublish-button").classList.toggle("hidden", policy.status !== "PUBLISHED");
+      byId("batch-reject-button").classList.toggle(
+        "hidden",
+        policy.status !== "PENDING_REVIEW" || !policy.batch_label,
+      );
       byId("approve-button").disabled = policy.status !== "PENDING_REVIEW" || !policy.interpretation;
       byId("reject-button").disabled = policy.status !== "PENDING_REVIEW";
     }
@@ -425,6 +432,22 @@
           body: JSON.stringify({ comment: reason.trim() || null }),
         });
         showMessage("政策已撤回至待审核", "success");
+        await loadPolicies("PENDING_REVIEW");
+        await loadPolicy(Number(id));
+      } catch (error) { showMessage(error.message); }
+    }
+
+    async function rejectOlderBatches() {
+      const detail = byId("detail-view");
+      const id = detail.dataset.policyId;
+      if (!id) return;
+      if (!window.confirm("确认批量驳回同系列中所有旧批次？")) return;
+      try {
+        const data = await api("/api/admin/policies/" + id + "/reject-older-batches", { method: "POST" });
+        showMessage(
+          data.rejected_count ? "已驳回 " + data.rejected_count + " 条同系列旧批次" : "没有可驳回的旧批次",
+          "success",
+        );
         await loadPolicies("PENDING_REVIEW");
         await loadPolicy(Number(id));
       } catch (error) { showMessage(error.message); }
@@ -483,6 +506,7 @@
     byId("reject-button").addEventListener("click", () => review("REJECT"));
     byId("retry-button").addEventListener("click", retryAi);
     byId("unpublish-button").addEventListener("click", unpublishPolicy);
+    byId("batch-reject-button").addEventListener("click", rejectOlderBatches);
     byId("refresh-sources").addEventListener("click", loadSources);
     for (const button of document.querySelectorAll(".filter-button")) {
       button.addEventListener("click", () => loadPolicies(button.dataset.status || ""));

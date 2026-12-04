@@ -20,9 +20,11 @@ from app.collectors.dedup import (
     normalize_url,
 )
 from app.collectors.requester import PoliteRequester
+from app.collectors.validity import expire_policy
 from app.core.config import get_settings
 from app.db.models import CollectorRun, Policy, PolicySource, PolicyStatus
-from app.extractors.multimodal import MultimodalExtractor
+from app.extractors.multimodal import MultimodalExtractor, extract_policy_validity
+from app.matching.engine import invalidate_policy_cache
 
 logger = structlog.get_logger(__name__)
 
@@ -44,6 +46,8 @@ class CollectionReport:
     created_count: int = 0
     updated_count: int = 0
     skipped_count: int = 0
+    filtered_count: int = 0
+    expired_count: int = 0
     vlm_triggered_count: int = 0
     failed_items: int = 0
     failed_sources: int = 0
@@ -195,6 +199,8 @@ class PolicyCollector:
             source_started = monotonic()
             item_errors: list[str] = []
             pages_fetched = 0
+            source_filtered = 0
+            source_expired = 0
             try:
                 for page in range(1, page_limit + 1):
                     if remaining <= 0 or source_remaining <= 0:
@@ -229,7 +235,6 @@ class PolicyCollector:
                             break
                         try:
                             detail_html = await self._requester.fetch_text(link.url)
-                            document = await self._extractor.extract(detail_html, link.url)
                         except Exception as exc:
                             report.failed_items += 1
                             item_errors.append(f"{link.url}: {type(exc).__name__}: {exc}")
@@ -240,7 +245,6 @@ class PolicyCollector:
                                 error=type(exc).__name__,
                             )
                             continue
-                        content_hash = compute_content_hash(document.plain_text)
                         url_hash = compute_url_hash(link.url)
                         dedup_key = compute_dedup_key(link.title)
                         existing = (
@@ -259,6 +263,41 @@ class PolicyCollector:
                             .scalars()
                             .first()
                         )
+                        validity = extract_policy_validity(detail_html, link.title)
+                        if validity.is_invalid:
+                            report.filtered_count += 1
+                            source_filtered += 1
+                            if existing is not None and existing.status in {
+                                PolicyStatus.PENDING_REVIEW.value,
+                                PolicyStatus.PUBLISHED.value,
+                            }:
+                                self._session.add(expire_policy(existing, validity))
+                                await self._session.commit()
+                                invalidate_policy_cache()
+                                report.expired_count += 1
+                                source_expired += 1
+                            logger.info(
+                                "invalid_policy_filtered",
+                                source_key=source_key,
+                                url=link.url,
+                                policy_id=existing.id if existing is not None else None,
+                                field=validity.field,
+                                value=validity.value,
+                            )
+                            continue
+                        try:
+                            document = await self._extractor.extract(detail_html, link.url)
+                        except Exception as exc:
+                            report.failed_items += 1
+                            item_errors.append(f"{link.url}: {type(exc).__name__}: {exc}")
+                            logger.warning(
+                                "policy_detail_failed",
+                                source_key=source_key,
+                                url=link.url,
+                                error=type(exc).__name__,
+                            )
+                            continue
+                        content_hash = compute_content_hash(document.plain_text)
                         if existing is not None and existing.content_hash == content_hash:
                             report.skipped_count += 1
                             continue
@@ -316,6 +355,8 @@ class PolicyCollector:
                     pages=pages_fetched,
                     fetched=run.fetched_count,
                     new=run.new_count,
+                    filtered=source_filtered,
+                    expired=source_expired,
                 )
             except Exception as exc:
                 run.status = "FAILED"

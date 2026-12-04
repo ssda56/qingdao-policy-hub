@@ -135,6 +135,7 @@ def test_login_and_protected_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     assert bad.status_code == 401
     assert client.get("/api/admin/policies").status_code == 401
     assert client.post("/api/admin/policies/7/unpublish", json={}).status_code == 401
+    assert client.post("/api/admin/policies/7/reject-older-batches").status_code == 401
 
 
 def test_admin_page_is_served() -> None:
@@ -142,6 +143,7 @@ def test_admin_page_is_served() -> None:
     assert response.status_code == 200
     assert "管理员登录" in response.text
     assert "撤销发布" in response.text
+    assert "批量驳回同系列旧批次" in response.text
 
 
 def test_public_questionnaire_page_is_served() -> None:
@@ -279,3 +281,47 @@ async def test_unpublish_rejects_non_published_policy() -> None:
     assert exc_info.value.status_code == 409
     assert session.commits == 0
     assert not session.added
+
+
+@pytest.mark.asyncio
+async def test_admin_list_contains_series_metadata() -> None:
+    policy = _policy()
+    policy.title = "青岛市青年人才住房政策（2026年第四十五批）"
+    interpretation = _interpretation()
+    session = FakeSession([FakeResult(rows=[(policy, interpretation)])])
+    rows = await admin_routes.list_policies("admin", session)  # type: ignore[arg-type]
+    assert rows[0]["series_key"]
+    assert rows[0]["batch_label"] == "2026年第四十五批"
+
+
+@pytest.mark.asyncio
+async def test_reject_older_batches_rejects_only_older_and_writes_audit() -> None:
+    selected = _policy()
+    selected.id = 20
+    selected.title = "青岛市青年人才住房政策（2026年第四十五批）"
+    older = _policy()
+    older.id = 10
+    older.title = "青岛市青年人才住房政策（2026年第四十四批）"
+    newer = _policy()
+    newer.id = 30
+    newer.title = "青岛市青年人才住房政策（2026年第四十六批）"
+    unrelated = _policy()
+    unrelated.id = 40
+    unrelated.title = "青岛市创业担保贷款政策（第2批）"
+    session = FakeSession(
+        [
+            FakeResult(scalar=selected),
+            FakeResult(rows=[selected, older, newer, unrelated]),
+        ]
+    )
+    result = await admin_routes.reject_older_batches(20, "admin", session)  # type: ignore[arg-type]
+    assert result == {"policy_id": 20, "rejected_count": 1, "rejected_ids": [10]}
+    assert older.status == PolicyStatus.REJECTED.value
+    assert newer.status == PolicyStatus.PENDING_REVIEW.value
+    assert unrelated.status == PolicyStatus.PENDING_REVIEW.value
+    audit = next(item for item in session.added if isinstance(item, PolicyAuditLog))
+    assert audit.policy_id == 10
+    assert audit.action == "REJECT_OLD_BATCH"
+    assert audit.from_status == PolicyStatus.PENDING_REVIEW.value
+    assert audit.to_status == PolicyStatus.REJECTED.value
+    assert "2026年第四十四批" in (audit.comment or "")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from app.ai.schemas import DeepSeekPolicyOutput
 from app.db.models import Policy, PolicyStatus
 from app.pipeline import (
@@ -63,3 +65,37 @@ def test_interpretation_maps_five_sections_and_matching_rules() -> None:
     assert interpretation.req_hukou is False
     assert interpretation.max_age == 35
     assert interpretation.confidence_score == 0.88
+
+
+def test_deadline_date_is_persisted_and_past_deadline_expires() -> None:
+    policy = Policy(
+        id=4,
+        title="t",
+        raw_content="c",
+        status=PolicyStatus.AI_PROCESSING.value,
+    )
+    payload = {
+        **PAYLOAD,
+        "deadline_date": (date.today() - timedelta(days=1)).isoformat(),
+    }
+    output = DeepSeekPolicyOutput.model_validate(payload)
+    apply_interpretation(policy, output, "test-model")
+    assert policy.status == PolicyStatus.EXPIRED.value
+    assert policy.deadline_at is not None
+    assert policy.deadline_at.date() == date.today() - timedelta(days=1)
+
+
+def test_future_deadline_date_stays_pending() -> None:
+    policy = Policy(
+        id=5,
+        title="t",
+        raw_content="c",
+        status=PolicyStatus.AI_PROCESSING.value,
+    )
+    payload = {
+        **PAYLOAD,
+        "deadline_date": (date.today() + timedelta(days=1)).isoformat(),
+    }
+    output = DeepSeekPolicyOutput.model_validate(payload)
+    apply_interpretation(policy, output, "test-model")
+    assert policy.status == PolicyStatus.PENDING_REVIEW.value

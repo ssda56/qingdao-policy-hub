@@ -13,6 +13,7 @@ from app.ai.clients import DeepSeekClient, VLMClient
 from app.collectors.engine import PolicyCollector
 from app.collectors.requester import PoliteRequester
 from app.collectors.seed import seed_sources
+from app.collectors.validity import check_existing_policies
 from app.core.logging import configure_logging
 from app.db.session import AsyncSessionLocal
 from app.extractors.multimodal import MultimodalExtractor
@@ -25,6 +26,16 @@ async def _seed() -> None:
     async with AsyncSessionLocal() as session:
         result = await seed_sources(session)
     logger.info("seed_sources_finished", **asdict(result))
+
+
+async def _check_validity() -> None:
+    requester = PoliteRequester()
+    try:
+        async with AsyncSessionLocal() as session:
+            report = await check_existing_policies(session, requester)
+        logger.info("check_validity_finished", **asdict(report))
+    finally:
+        await requester.close()
 
 
 async def _run(
@@ -58,6 +69,9 @@ def main() -> None:
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("seed-sources", help="upsert curated Qingdao official sources")
     subparsers.add_parser("hash-password", help="generate a bcrypt hash for ADMIN_PASSWORD_HASH")
+    subparsers.add_parser(
+        "check-validity", help="rescan existing official pages and expire invalid policies"
+    )
     run_parser = subparsers.add_parser("run-pipeline", help="collect and pre-interpret policies")
     run_parser.add_argument("--limit", type=int, default=5, help="maximum new policies to process")
     run_parser.add_argument(
@@ -78,6 +92,8 @@ def main() -> None:
     configure_logging()
     if args.command == "seed-sources":
         asyncio.run(_seed())
+    elif args.command == "check-validity":
+        asyncio.run(_check_validity())
     elif args.command == "hash-password":
         password = getpass.getpass("Admin password: ")
         confirmation = getpass.getpass("Confirm password: ")

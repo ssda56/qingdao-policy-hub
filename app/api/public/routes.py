@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -15,6 +14,7 @@ from app.db.session import get_db
 from app.matching.engine import (
     PublishedPolicySnapshot,
     QuestionnaireInput,
+    aggregate_published_policies,
     policy_matches_user,
     published_policy_cache,
 )
@@ -81,5 +81,6 @@ async def match_policies(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     snapshots = await _load_published_snapshots(db)
-    matched = [asdict(item) for item in snapshots if policy_matches_user(item, payload)]
-    return {"total": len(matched), "items": matched}
+    matched = [item for item in snapshots if policy_matches_user(item, payload)]
+    items = aggregate_published_policies(matched)
+    return {"total": len(items), "items": items}

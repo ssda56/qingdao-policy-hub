@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -53,3 +54,4 @@ class DeepSeekPolicyOutput(BaseModel):
     interpretation: InterpretationSections
     matching_rules: MatchingRules
     confidence_score: float = Field(ge=0.0, le=1.0)
+    deadline_date: date | None = None

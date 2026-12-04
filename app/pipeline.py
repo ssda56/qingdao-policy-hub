@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict, dataclass
+from datetime import datetime, time
 from time import monotonic
 
 import structlog
@@ -26,6 +27,7 @@ class PipelineReport:
     vlm_triggered: int
     processed: int
     pending_review: int
+    expired: int
     failed: int
     elapsed_ms: int
 
@@ -75,7 +77,12 @@ def apply_interpretation(
     output: DeepSeekPolicyOutput,
     model_name: str,
 ) -> PolicyAIInterpretation:
-    policy.status = PolicyStatus.PENDING_REVIEW.value
+    if output.deadline_date is not None:
+        policy.deadline_at = datetime.combine(output.deadline_date, time.max)
+    if policy.deadline_at is not None and policy.deadline_at < datetime.now():
+        policy.status = PolicyStatus.EXPIRED.value
+    else:
+        policy.status = PolicyStatus.PENDING_REVIEW.value
     return build_interpretation(policy.id, output, model_name)
 
 
@@ -184,11 +191,14 @@ class PipelineRunner:
             asyncio.create_task(self._process_one(policy_id, semaphore)) for policy_id in policy_ids
         ]
         pending_review = 0
+        expired = 0
         failed = 0
         for completed, future in enumerate(asyncio.as_completed(tasks), start=1):
             policy_id, result_status = await future
             if result_status == PolicyStatus.PENDING_REVIEW.value:
                 pending_review += 1
+            elif result_status == PolicyStatus.EXPIRED.value:
+                expired += 1
             elif result_status == PolicyStatus.AI_FAILED.value:
                 failed += 1
             logger.info(
@@ -205,6 +215,7 @@ class PipelineRunner:
             vlm_triggered=collection.vlm_triggered_count,
             processed=len(policy_ids),
             pending_review=pending_review,
+            expired=expired,
             failed=failed,
             elapsed_ms=elapsed_ms,
         )

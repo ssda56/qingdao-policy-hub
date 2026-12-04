@@ -7,7 +7,7 @@ import pytest
 
 from app.collectors.dedup import compute_content_hash
 from app.collectors.engine import PolicyCollector, parse_source_links
-from app.db.models import CollectorRun, ContentType, Policy, PolicySource
+from app.db.models import CollectorRun, ContentType, Policy, PolicyAuditLog, PolicySource
 from app.extractors.multimodal import ExtractedDocument
 
 
@@ -244,3 +244,71 @@ async def test_per_source_limit_prevents_one_source_dominating() -> None:
     report = await collector.collect(5, per_source_limit=1, max_pages=1)
     assert report.created_count == 2
     assert report.per_source_created == {"source-one": 1, "source-two": 1}
+
+
+class _InvalidRequester:
+    async def fetch_text(self, url: str) -> str:
+        if url.endswith("/list/"):
+            return (
+                '<div class="items"><a href="/invalid" title="高校毕业生就业补贴公告">A</a></div>'
+            )
+        return """
+        <html><body>
+          <table class="policy-meta">
+            <tr><th>有效性</th><td>失效</td></tr>
+            <tr><th>文件状态</th><td>已废止</td></tr>
+          </table>
+          <p>正文很短</p>
+        </body></html>
+        """
+
+
+class _ExplodingExtractor:
+    async def extract(self, html: str, page_url: str) -> ExtractedDocument:
+        raise AssertionError("extractor must not be called for invalid policy")
+
+
+@pytest.mark.asyncio
+async def test_invalid_new_policy_is_filtered_before_vlm() -> None:
+    source = _source(id=1)
+    session = _FakeSession([source])
+    collector = PolicyCollector(
+        session,  # type: ignore[arg-type]
+        _InvalidRequester(),  # type: ignore[arg-type]
+        _ExplodingExtractor(),  # type: ignore[arg-type]
+        keywords=("高校毕业生",),
+        excluded_keywords=(),
+    )
+    report = await collector.collect(1)
+    assert report.filtered_count == 1
+    assert report.created_count == 0
+    assert report.vlm_triggered_count == 0
+    assert not [item for item in session.added if isinstance(item, Policy)]
+
+
+@pytest.mark.asyncio
+async def test_existing_invalid_policy_is_auto_expired_with_audit() -> None:
+    source = _source(id=1)
+    existing = Policy(
+        id=99,
+        title="高校毕业生就业补贴公告",
+        status="PENDING_REVIEW",
+        content_hash="a" * 64,
+    )
+    session = _FakeSession([source], existing=existing)
+    collector = PolicyCollector(
+        session,  # type: ignore[arg-type]
+        _InvalidRequester(),  # type: ignore[arg-type]
+        _ExplodingExtractor(),  # type: ignore[arg-type]
+        keywords=("高校毕业生",),
+        excluded_keywords=(),
+    )
+    report = await collector.collect(1)
+    assert report.filtered_count == 1
+    assert report.expired_count == 1
+    assert existing.status == "EXPIRED"
+    audit = next(item for item in session.added if isinstance(item, PolicyAuditLog))
+    assert audit.action == "AUTO_EXPIRE"
+    assert audit.reviewer == "system"
+    assert audit.from_status == "PENDING_REVIEW"
+    assert audit.to_status == "EXPIRED"

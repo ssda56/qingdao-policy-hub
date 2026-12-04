@@ -37,7 +37,8 @@ DEEPSEEK_SYSTEM_PROMPT = (
     '"entrepreneur"|"flexible_self_employed"], '
     '"min_social_security_months": integer, "requires_qingdao_hukou": boolean, '
     '"requires_no_local_housing": boolean, "max_age": integer|null}, '
-    '"confidence_score": number between 0 and 1}'
+    '"confidence_score": number between 0 and 1, '
+    '"deadline_date": "YYYY-MM-DD"|null（仅当正文有明确截止日期或活动结束月份时填写，否则 null）}'
 )
 
 DEEPSEEK_JSON_INSTRUCTION = (

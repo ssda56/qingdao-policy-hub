@@ -1,6 +1,10 @@
+from dataclasses import replace
+from datetime import datetime
+
 from app.matching.engine import (
     PublishedPolicySnapshot,
     QuestionnaireInput,
+    aggregate_published_policies,
     policy_matches_user,
 )
 
@@ -54,3 +58,45 @@ def test_matching_rejects_missing_hukou_or_low_education() -> None:
 
     associate = no_hukou.model_copy(update={"has_qingdao_hukou": True, "education": "associate"})
     assert policy_matches_user(_sample_policy(), associate) is False
+
+
+def test_aggregate_series_keeps_latest_batch_and_orders_history() -> None:
+    base = _sample_policy()
+    old = replace(
+        base,
+        policy_id=1,
+        title="青岛市高校毕业生住房补贴（2026年第四十三批）",
+        published_at=datetime(2026, 10, 1),
+    )
+    middle = replace(
+        base,
+        policy_id=2,
+        title="青岛市高校毕业生住房补贴（2026年第四十四批）",
+        published_at=datetime(2026, 11, 1),
+    )
+    latest = replace(
+        base,
+        policy_id=3,
+        title="青岛市高校毕业生住房补贴（2026年第四十五批）",
+        published_at=datetime(2026, 12, 1),
+    )
+    cards = aggregate_published_policies([old, latest, middle])
+    assert len(cards) == 1
+    card = cards[0]
+    assert card["policy_id"] == 3
+    assert card["batch_label"] == "2026年第四十五批"
+    assert card["batch_count"] == 3
+    assert [batch["policy_id"] for batch in card["other_batches"]] == [2, 1]
+    assert [batch["batch_label"] for batch in card["other_batches"]] == [
+        "2026年第四十四批",
+        "2026年第四十三批",
+    ]
+
+
+def test_aggregate_keeps_non_batch_policy_separate() -> None:
+    base = _sample_policy()
+    batch = replace(base, policy_id=2, title="青岛市青年人才住房政策（第2批）")
+    ordinary = replace(base, policy_id=3, title="青岛市青年人才住房补贴政策")
+    cards = aggregate_published_policies([batch, ordinary])
+    assert len(cards) == 2
+    assert {card["policy_id"] for card in cards} == {2, 3}

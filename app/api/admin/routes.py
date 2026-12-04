@@ -20,6 +20,7 @@ from app.ai.schemas import (
     EmploymentStatus,
     PolicyCategory,
 )
+from app.collectors.dedup import extract_batch_number, extract_policy_series
 from app.core.config import get_settings
 from app.db.models import (
     CollectorRun,
@@ -31,7 +32,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.matching.engine import invalidate_policy_cache
-from app.pipeline import build_interpretation, mark_ai_failed, mark_ai_processing
+from app.pipeline import apply_interpretation, mark_ai_failed, mark_ai_processing
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 page_router = APIRouter()
@@ -141,8 +142,12 @@ def _policy_payload(
     policy: Policy,
     interpretation: PolicyAIInterpretation | None,
 ) -> dict[str, Any]:
+    series_title, series_key, batch_label = extract_policy_series(policy.title)
     return {
         "id": policy.id,
+        "series_title": series_title,
+        "series_key": series_key,
+        "batch_label": batch_label,
         "source_id": policy.source_id,
         "title": policy.title,
         "original_url": policy.original_url,
@@ -229,6 +234,9 @@ async def list_policies(
     return [
         {
             "id": policy.id,
+            "series_title": extract_policy_series(policy.title)[0],
+            "series_key": extract_policy_series(policy.title)[1],
+            "batch_label": extract_policy_series(policy.title)[2],
             "title": policy.title,
             "status": policy.status,
             "content_type": policy.content_type,
@@ -322,8 +330,7 @@ async def retry_ai(
             )
             .values(is_active=False)
         )
-        db.add(build_interpretation(policy_id, output, client.model_name))
-        policy.status = PolicyStatus.PENDING_REVIEW.value
+        db.add(apply_interpretation(policy, output, client.model_name))
         await db.commit()
         invalidate_policy_cache()
         return _policy_payload(policy, await _get_active_interpretation(db, policy_id))
@@ -456,6 +463,56 @@ async def unpublish_policy(
     await db.commit()
     invalidate_policy_cache()
     return {"policy_id": policy.id, "status": to_status}
+
+
+@router.post("/policies/{policy_id}/reject-older-batches")
+async def reject_older_batches(
+    policy_id: int,
+    reviewer: Annotated[str, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    policy = await _get_policy(db, policy_id)
+    if policy.status != PolicyStatus.PENDING_REVIEW.value:
+        raise HTTPException(status_code=409, detail="Policy is not pending review")
+    _series_title, series_key, batch_label = extract_policy_series(policy.title)
+    selected_batch = extract_batch_number(batch_label)
+    if batch_label is None or selected_batch is None:
+        raise HTTPException(status_code=409, detail="Policy is not a batch policy")
+    pending = (
+        (await db.execute(select(Policy).where(Policy.status == PolicyStatus.PENDING_REVIEW.value)))
+        .scalars()
+        .all()
+    )
+    rejected_ids: list[int] = []
+    for candidate in pending:
+        if candidate.id == policy_id:
+            continue
+        _candidate_title, candidate_key, candidate_label = extract_policy_series(candidate.title)
+        candidate_number = extract_batch_number(candidate_label)
+        if (
+            candidate_key == series_key
+            and candidate_label is not None
+            and candidate_number is not None
+            and candidate_number < selected_batch
+        ):
+            candidate.status = PolicyStatus.REJECTED.value
+            rejected_ids.append(candidate.id)
+            db.add(
+                PolicyAuditLog(
+                    policy_id=candidate.id,
+                    reviewer=reviewer,
+                    action="REJECT_OLD_BATCH",
+                    from_status=PolicyStatus.PENDING_REVIEW.value,
+                    to_status=PolicyStatus.REJECTED.value,
+                    comment=f"批量驳回旧批次：{candidate_label}（基准：{batch_label}）",
+                )
+            )
+    await db.commit()
+    return {
+        "policy_id": policy_id,
+        "rejected_count": len(rejected_ids),
+        "rejected_ids": rejected_ids,
+    }
 
 
 @page_router.get("/admin", response_class=HTMLResponse)
