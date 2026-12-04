@@ -66,6 +66,8 @@ async def _load_published_snapshots(db: AsyncSession) -> list[PublishedPolicySna
             req_hukou=interp.req_hukou,
             req_no_housing=interp.req_no_housing,
             max_age=interp.max_age,
+            published_at=policy.published_at,
+            deadline_at=policy.deadline_at,
         )
         for policy, interp in rows
     ]

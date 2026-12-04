@@ -13,14 +13,25 @@ uv run uvicorn app.main:app --reload
 
 访问 `http://127.0.0.1:8000` 打开 8 题问卷前台，访问 `http://127.0.0.1:8000/health` 检查服务状态。
 
+## 管理员后台
+
+先生成 bcrypt 哈希，并填入 `.env` 的 `ADMIN_PASSWORD_HASH`（`ADMIN_USERNAME` 同步设置）：
+
+```powershell
+uv run python -m app.cli hash-password
+```
+
+启动后访问 `http://127.0.0.1:8000/admin`，登录即可审核政策、微调 5 板块和 8 维标签、查看数据源健康状态。
+
 ## 采集与预解读
 
 ```powershell
 uv run python -m app.cli seed-sources
-uv run python -m app.cli run-pipeline --limit 5
+uv run python -m app.cli run-pipeline --limit 50 --per-source-limit 10 --max-pages 5
+uv run python -m app.cli run-pipeline --source qingdao_qd_jyzc --limit 5
 ```
 
-流水线只把校验通过的政策写入 `PENDING_REVIEW`，异常写入 `AI_FAILED`，不会自动发布。
+`--max-pages` 控制每个源的列表页数（1–5），`--per-source-limit` 防止单一配租公告源占满配额。流水线只把校验通过的政策写入 `PENDING_REVIEW`，异常写入 `AI_FAILED`，不会自动发布。
 
 ## 常用验收命令
 

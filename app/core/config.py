@@ -42,8 +42,22 @@ class Settings(BaseSettings):
     vlm_timeout_seconds: float = 60.0
     vlm_max_concurrency: int = 3
     multimodal_min_text_chars: int = 150
-    collector_keywords: str = "青年,高校,毕业生,就业,创业,住房,租赁,补贴,人才,保障,配租"
-    collector_excluded_keywords: str = "评审,采购,成交,废标,招标,培训项目,情况表,名单,选房,排序"
+    collector_max_pages: int = 3
+    collector_keywords: str = (
+        "青年,高校,毕业生,就业,创业,住房补贴,人才住房,租赁住房,住房租赁,"
+        "保障性住房,公共租赁住房,配租,配售,免租金,博士后,人才引进,"
+        "高层次人才,青年人才,人才补贴,安家费,实习补贴"
+    )
+    collector_excluded_keywords: str = (
+        "评审,采购,成交,废标,招标,培训项目,情况表,名单,选房,排序,公示,"
+        "建筑,工程,消防,垃圾,厕所,防水,房地产,征求意见,通报,规划,施工,监理,设计,"
+        "清理结果,劳动关系,社会培训评价,职业技能等级认定,事业单位,工伤,扶贫,"
+        "乡村振兴,技能乡村,人力资源服务行业,工业互联网,企业技能人才,点对点,"
+        "疫情,乡村人才,招聘,公务员,调研,需求征集,服务进高校,多子女"
+    )
+
+    # Bounded DeepSeek concurrency for incremental AI interpretation
+    pipeline_ai_concurrency: int = 3
 
     # Admin JWT auth
     admin_username: str = "admin"

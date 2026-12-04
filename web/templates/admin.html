@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>青岛政策审阅后台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-900 antialiased">
+  <section id="login-view" class="mx-auto flex min-h-screen max-w-md items-center px-4">
+    <div class="w-full rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+      <p class="text-sm font-semibold uppercase tracking-[0.2em] text-blue-700">Qingdao Policy Hub</p>
+      <h1 class="mt-2 text-2xl font-bold">管理员登录</h1>
+      <p class="mt-2 text-sm text-slate-500">审核政策解读、微调匹配标签并控制发布。</p>
+      <form id="login-form" class="mt-6 space-y-4">
+        <label class="block text-sm font-medium">
+          用户名
+          <input id="login-username" autocomplete="username" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" required>
+        </label>
+        <label class="block text-sm font-medium">
+          密码
+          <input id="login-password" type="password" autocomplete="current-password" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" required>
+        </label>
+        <p id="login-error" class="min-h-5 text-sm text-red-600"></p>
+        <button class="w-full rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white hover:bg-blue-800" type="submit">登录</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="app-view" class="mx-auto hidden max-w-[1500px] px-4 py-8">
+    <header class="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p class="text-sm font-semibold uppercase tracking-[0.2em] text-blue-700">Qingdao Policy Hub</p>
+        <h1 class="mt-1 text-2xl font-bold">政策审阅工作台</h1>
+      </div>
+      <button id="logout-button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">退出登录</button>
+    </header>
+    <div id="app-message" class="mb-4 hidden rounded-lg px-4 py-3 text-sm"></div>
+
+    <div class="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)_340px]">
+      <aside class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold">政策队列</h2>
+          <span id="queue-count" class="text-xs text-slate-500"></span>
+        </div>
+        <div id="filter-bar" class="mt-3 flex flex-wrap gap-1">
+          <button data-status="PENDING_REVIEW" class="filter-button rounded-full bg-blue-700 px-2.5 py-1 text-xs font-medium text-white">待审核</button>
+          <button data-status="AI_FAILED" class="filter-button rounded-full border border-slate-300 px-2.5 py-1 text-xs">AI 失败</button>
+          <button data-status="PUBLISHED" class="filter-button rounded-full border border-slate-300 px-2.5 py-1 text-xs">已发布</button>
+          <button data-status="REJECTED" class="filter-button rounded-full border border-slate-300 px-2.5 py-1 text-xs">已驳回</button>
+          <button data-status="" class="filter-button rounded-full border border-slate-300 px-2.5 py-1 text-xs">全部</button>
+        </div>
+        <div id="policy-list" class="mt-3 max-h-[70vh] space-y-2 overflow-y-auto"></div>
+      </aside>
+
+      <main class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div id="empty-detail" class="py-20 text-center text-slate-500">从左侧选择一条政策开始审阅。</div>
+        <div id="detail-view" class="hidden">
+          <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+            <div>
+              <h2 id="detail-title" class="text-xl font-bold"></h2>
+              <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <span id="detail-status" class="rounded-full bg-slate-100 px-2 py-1 font-semibold"></span>
+                <span id="detail-type"></span>
+                <span id="detail-dates"></span>
+              </div>
+            </div>
+            <a id="detail-source-link" target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-blue-700 underline">官方原文</a>
+          </div>
+
+          <div class="mt-4 grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+            <section class="rounded-xl bg-slate-50 p-4">
+            <h3 class="text-sm font-bold text-slate-700">原文 / 多媒体</h3>
+            <pre id="detail-raw" class="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-700"></pre>
+            <div id="detail-media" class="mt-3 flex flex-wrap gap-3"></div>
+          </section>
+
+            <section>
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold">5 板块解读与匹配标签</h3>
+              <span id="detail-model" class="text-xs text-slate-400"></span>
+            </div>
+            <p id="no-interpretation" class="mt-3 hidden rounded-lg bg-amber-50 p-3 text-sm text-amber-800">这条政策还没有可编辑的 AI 解读。若是 AI 失败，可点击下方重试。</p>
+            <form id="interpretation-form" class="mt-3 grid grid-cols-1 gap-4 xl:grid-cols-2">
+              <label class="block text-sm font-medium xl:col-span-2">一句话看懂
+                <textarea id="f-one-line" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea>
+              </label>
+              <label class="block text-sm font-medium xl:col-span-2">福利与补贴
+                <textarea id="f-benefits" rows="3" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea>
+              </label>
+              <label class="block text-sm font-medium">硬性门槛（每行一条）
+                <textarea id="f-hard" rows="4" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea>
+              </label>
+              <label class="block text-sm font-medium">办理流程
+                <textarea id="f-process" rows="4" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea>
+              </label>
+              <label class="block text-sm font-medium xl:col-span-2">注意事项（每行一条）
+                <textarea id="f-precautions" rows="3" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea>
+              </label>
+              <label class="block text-sm font-medium">政策分类
+                <select id="f-category" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+                  <option value="employment">就业补贴</option>
+                  <option value="entrepreneurship">创业扶持</option>
+                  <option value="housing_subsidy">住房/生活补贴</option>
+                  <option value="rental_housing">人才公寓与保租房</option>
+                </select>
+              </label>
+              <label class="block text-sm font-medium">最低学历
+                <select id="f-education" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+                  <option value="">不限</option>
+                  <option value="associate">大专</option>
+                  <option value="bachelor">本科</option>
+                  <option value="master">硕士</option>
+                  <option value="doctor">博士</option>
+                </select>
+              </label>
+              <label class="block text-sm font-medium">毕业年限上限
+                <input id="f-graduation" type="number" min="0" max="20" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+              </label>
+              <label class="block text-sm font-medium">社保月数下限
+                <input id="f-social" type="number" min="0" max="60" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+              </label>
+              <label class="block text-sm font-medium">最大年龄
+                <input id="f-age" type="number" min="18" max="65" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+              </label>
+              <div class="block text-sm font-medium">允许就业状态
+                <div class="mt-2 grid grid-cols-2 gap-1 text-sm font-normal">
+                  <label><input type="checkbox" class="status-checkbox" value="student"> 在校生</label>
+                  <label><input type="checkbox" class="status-checkbox" value="job_seeking"> 待业求职</label>
+                  <label><input type="checkbox" class="status-checkbox" value="employed"> 已就业</label>
+                  <label><input type="checkbox" class="status-checkbox" value="entrepreneur"> 创业</label>
+                  <label><input type="checkbox" class="status-checkbox" value="flexible_self_employed"> 灵活就业</label>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-4 pt-1 text-sm">
+                <label><input id="f-hukou" type="checkbox"> 要求青岛户籍</label>
+                <label><input id="f-housing" type="checkbox"> 要求在青无自有住房</label>
+              </div>
+            </form>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <button id="save-button" class="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">保存微调</button>
+              <button id="unpublish-button" class="hidden rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100">撤销发布</button>
+              <button id="retry-button" class="hidden rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800">重试 AI 预解读</button>
+            </div>
+            </section>
+          </div>
+
+          <section class="mt-6 rounded-xl border border-slate-200 p-4">
+            <h3 class="font-bold">审核决定</h3>
+            <p class="mt-1 text-xs text-slate-500">通过后立即发布并触发前台缓存失效；驳回不会出现在前台。</p>
+            <textarea id="review-comment" rows="2" placeholder="审核备注（可选）" class="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></textarea>
+            <div class="mt-3 flex gap-2">
+              <button id="approve-button" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">通过并发布</button>
+              <button id="reject-button" class="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700">驳回</button>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <aside class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold">数据源健康</h2>
+          <button id="refresh-sources" class="text-xs text-blue-700 underline">刷新</button>
+        </div>
+        <div id="source-list" class="mt-3 space-y-3"></div>
+      </aside>
+    </div>
+  </section>
+
+  <script>
+    const state = { token: sessionStorage.getItem("admin_token") || "" };
+    const byId = (id) => document.getElementById(id);
+    const loginView = byId("login-view");
+    const appView = byId("app-view");
+    const messageBox = byId("app-message");
+
+    function showMessage(text, kind = "error") {
+      messageBox.textContent = text;
+      messageBox.className = "mb-4 rounded-lg px-4 py-3 text-sm " + (kind === "success" ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800");
+      messageBox.classList.remove("hidden");
+    }
+
+    function hideMessage() {
+      messageBox.classList.add("hidden");
+    }
+
+    function logout() {
+      state.token = "";
+      sessionStorage.removeItem("admin_token");
+      appView.classList.add("hidden");
+      loginView.classList.remove("hidden");
+    }
+
+    async function api(path, options = {}) {
+      const headers = new Headers(options.headers || {});
+      if (state.token) headers.set("Authorization", "Bearer " + state.token);
+      if (options.body) headers.set("Content-Type", "application/json");
+      const response = await fetch(path, { ...options, headers });
+      if (response.status === 401) {
+        logout();
+        throw new Error("登录已过期，请重新登录");
+      }
+      if (!response.ok) {
+        let detail = "请求失败";
+        try {
+          const body = await response.json();
+          detail = typeof body.detail === "string" ? body.detail : detail;
+        } catch (_) {}
+        throw new Error(detail);
+      }
+      return response.json();
+    }
+
+    function setText(id, value) {
+      byId(id).textContent = value == null ? "" : String(value);
+    }
+
+    function safeUrl(value) {
+      try {
+        const url = new URL(String(value), window.location.origin);
+        if (url.protocol === "http:" || url.protocol === "https:") return url.href;
+      } catch (_) {}
+      return null;
+    }
+
+    function renderMedia(urls) {
+      const container = byId("detail-media");
+      container.replaceChildren();
+      const imagePattern = /\.(png|jpe?g|gif|webp)(\?|$)/i;
+      for (const raw of urls || []) {
+        const url = safeUrl(raw);
+        if (!url) continue;
+        if (imagePattern.test(url)) {
+          const image = document.createElement("img");
+          image.src = url;
+          image.alt = "政策图片";
+          image.className = "h-28 w-28 rounded-lg border border-slate-200 object-cover";
+          container.appendChild(image);
+        } else {
+          const link = document.createElement("a");
+          link.href = url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.className = "rounded-lg border border-slate-300 px-3 py-2 text-xs text-blue-700 underline";
+          link.textContent = "查看附件";
+          container.appendChild(link);
+        }
+      }
+    }
+
+    function statusLabel(status) {
+      return { PENDING_REVIEW: "待审核", AI_FAILED: "AI 失败", PUBLISHED: "已发布", REJECTED: "已驳回" }[status] || status;
+    }
+
+    function categoryLabel(value) {
+      return { employment: "就业补贴", entrepreneurship: "创业扶持", housing_subsidy: "住房/生活补贴", rental_housing: "人才公寓与保租房" }[value] || value || "";
+    }
+
+    function setFilter(status) {
+      for (const button of document.querySelectorAll(".filter-button")) {
+        const active = (button.dataset.status || "") === (status || "");
+        button.className = "filter-button rounded-full px-2.5 py-1 text-xs " + (active ? "bg-blue-700 font-medium text-white" : "border border-slate-300");
+      }
+    }
+
+    async function loadPolicies(status = "PENDING_REVIEW") {
+      hideMessage();
+      setFilter(status);
+      const suffix = status ? "?status=" + encodeURIComponent(status) : "";
+      const policies = await api("/api/admin/policies" + suffix);
+      const list = byId("policy-list");
+      list.replaceChildren();
+      byId("queue-count").textContent = policies.length + " 条";
+      if (!policies.length) {
+        const empty = document.createElement("p");
+        empty.className = "rounded-lg bg-slate-50 p-4 text-sm text-slate-500";
+        empty.textContent = "当前筛选下没有政策。";
+        list.appendChild(empty);
+        return;
+      }
+      for (const policy of policies) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "w-full rounded-lg border border-slate-200 p-3 text-left hover:bg-slate-50";
+        const title = document.createElement("p");
+        title.className = "text-sm font-semibold";
+        title.textContent = policy.title;
+        const meta = document.createElement("p");
+        meta.className = "mt-1 text-xs text-slate-500";
+        meta.textContent = statusLabel(policy.status) + (policy.category ? " · " + categoryLabel(policy.category) : "");
+        button.appendChild(title);
+        button.appendChild(meta);
+        button.addEventListener("click", () => loadPolicy(policy.id));
+        list.appendChild(button);
+      }
+    }
+
+    function parseLines(value) {
+      return value.split("\n").map((item) => item.trim()).filter(Boolean);
+    }
+
+    function populateForm(interpretation) {
+      byId("f-one-line").value = interpretation.one_line_summary || "";
+      byId("f-benefits").value = interpretation.benefits || "";
+      byId("f-hard").value = (interpretation.hard_requirements || []).join("\n");
+      byId("f-process").value = interpretation.apply_process || "";
+      byId("f-precautions").value = (interpretation.precautions || []).join("\n");
+      byId("f-category").value = interpretation.category || "employment";
+      byId("f-education").value = interpretation.min_education_rank == null ? "" : ({1: "associate", 2: "bachelor", 3: "master", 4: "doctor"}[interpretation.min_education_rank] || "");
+      byId("f-graduation").value = interpretation.max_graduation_years == null ? "" : interpretation.max_graduation_years;
+      byId("f-social").value = interpretation.min_social_security_months ?? 0;
+      byId("f-age").value = interpretation.max_age == null ? "" : interpretation.max_age;
+      byId("f-hukou").checked = Boolean(interpretation.requires_qingdao_hukou);
+      byId("f-housing").checked = Boolean(interpretation.requires_no_local_housing);
+      const statuses = new Set(interpretation.allowed_statuses || []);
+      for (const box of document.querySelectorAll(".status-checkbox")) box.checked = statuses.has(box.value);
+    }
+
+    function collectForm() {
+      const graduation = byId("f-graduation").value;
+      const social = byId("f-social").value;
+      const age = byId("f-age").value;
+      return {
+        category: byId("f-category").value,
+        one_line_summary: byId("f-one-line").value.trim(),
+        benefits: byId("f-benefits").value.trim(),
+        hard_requirements: parseLines(byId("f-hard").value),
+        apply_process: byId("f-process").value.trim(),
+        precautions: parseLines(byId("f-precautions").value),
+        min_education: byId("f-education").value || null,
+        max_graduation_years: graduation === "" ? null : Number(graduation),
+        allowed_statuses: Array.from(document.querySelectorAll(".status-checkbox:checked")).map((box) => box.value),
+        min_social_security_months: social === "" ? 0 : Number(social),
+        requires_qingdao_hukou: byId("f-hukou").checked,
+        requires_no_local_housing: byId("f-housing").checked,
+        max_age: age === "" ? null : Number(age),
+      };
+    }
+
+    async function loadPolicy(id) {
+      hideMessage();
+      const policy = await api("/api/admin/policies/" + id);
+      const detail = byId("detail-view");
+      byId("empty-detail").classList.add("hidden");
+      detail.classList.remove("hidden");
+      detail.dataset.policyId = String(policy.id);
+      setText("detail-title", policy.title);
+      setText("detail-status", statusLabel(policy.status));
+      setText("detail-type", policy.content_type);
+      setText("detail-dates", (policy.published_at ? "发布 " + policy.published_at.slice(0, 10) + " " : "") + (policy.deadline_at ? "截止 " + policy.deadline_at.slice(0, 10) : ""));
+      setText("detail-raw", policy.raw_content);
+      setText("detail-model", policy.interpretation ? "模型 " + policy.interpretation.model_name : "");
+      const link = byId("detail-source-link");
+      const safe = safeUrl(policy.original_url);
+      link.href = safe || "#";
+      link.classList.toggle("hidden", !safe);
+      renderMedia(policy.media_urls);
+      byId("review-comment").value = "";
+      const retry = byId("retry-button");
+      retry.classList.toggle("hidden", policy.status !== "AI_FAILED");
+      const form = byId("interpretation-form");
+      const noInterpretation = byId("no-interpretation");
+      if (policy.interpretation) {
+        form.classList.remove("opacity-50");
+        noInterpretation.classList.add("hidden");
+        populateForm(policy.interpretation);
+        for (const field of form.querySelectorAll("input, textarea, select")) field.disabled = policy.status !== "PENDING_REVIEW";
+      } else {
+        form.reset();
+        form.classList.add("opacity-50");
+        noInterpretation.classList.remove("hidden");
+        for (const field of form.querySelectorAll("input, textarea, select")) field.disabled = true;
+      }
+      byId("save-button").disabled = !policy.interpretation || policy.status !== "PENDING_REVIEW";
+      byId("unpublish-button").classList.toggle("hidden", policy.status !== "PUBLISHED");
+      byId("approve-button").disabled = policy.status !== "PENDING_REVIEW" || !policy.interpretation;
+      byId("reject-button").disabled = policy.status !== "PENDING_REVIEW";
+    }
+
+    async function saveInterpretation() {
+      const selected = byId("detail-view");
+      const id = selected.dataset.policyId;
+      if (!id) return;
+      try {
+        await api("/api/admin/policies/" + id + "/interpretation", { method: "PUT", body: JSON.stringify(collectForm()) });
+        showMessage("解读与匹配标签已保存", "success");
+        await loadPolicy(Number(id));
+      } catch (error) { showMessage(error.message); }
+    }
+
+    async function review(decision) {
+      const detail = byId("detail-view");
+      const id = detail.dataset.policyId;
+      if (!id) return;
+      try {
+        await api("/api/admin/policies/" + id + "/review", { method: "POST", body: JSON.stringify({ decision, comment: byId("review-comment").value || null }) });
+        showMessage(decision === "APPROVE" ? "已通过并发布" : "已驳回", "success");
+        await loadPolicies(byId("filter-bar").querySelector(".bg-blue-700")?.dataset.status || "PENDING_REVIEW");
+        detail.classList.add("hidden");
+        byId("empty-detail").classList.remove("hidden");
+      } catch (error) { showMessage(error.message); }
+    }
+
+    async function retryAi() {
+      const detail = byId("detail-view");
+      const id = detail.dataset.policyId;
+      if (!id) return;
+      try {
+        await api("/api/admin/policies/" + id + "/retry-ai", { method: "POST" });
+        showMessage("AI 预解读已重试成功", "success");
+        await loadPolicy(Number(id));
+      } catch (error) { showMessage(error.message); }
+    }
+
+    async function unpublishPolicy() {
+      const detail = byId("detail-view");
+      const id = detail.dataset.policyId;
+      if (!id) return;
+      if (!window.confirm("确认将该政策撤回至待审核？")) return;
+      const reason = window.prompt("撤回原因（可选）", "");
+      if (reason === null) return;
+      try {
+        await api("/api/admin/policies/" + id + "/unpublish", {
+          method: "POST",
+          body: JSON.stringify({ comment: reason.trim() || null }),
+        });
+        showMessage("政策已撤回至待审核", "success");
+        await loadPolicies("PENDING_REVIEW");
+        await loadPolicy(Number(id));
+      } catch (error) { showMessage(error.message); }
+    }
+
+    async function loadSources() {
+      const sources = await api("/api/admin/sources");
+      const list = byId("source-list");
+      list.replaceChildren();
+      for (const source of sources) {
+        const card = document.createElement("article");
+        card.className = "rounded-xl border border-slate-200 p-3";
+        const title = document.createElement("p");
+        title.className = "text-sm font-semibold";
+        title.textContent = source.name;
+        const health = document.createElement("p");
+        health.className = "mt-1 text-xs";
+        health.textContent = "状态：" + source.health + " · 连续失败：" + source.consecutive_failures;
+        health.classList.add(source.health === "healthy" ? "text-emerald-700" : source.health === "disabled" ? "text-slate-500" : "text-amber-700");
+        card.appendChild(title);
+        card.appendChild(health);
+        const latest = source.recent_runs && source.recent_runs[0];
+        if (latest) {
+          const run = document.createElement("p");
+          run.className = "mt-1 text-xs text-slate-500";
+          run.textContent = "最近运行：" + latest.status + " · 抓取 " + latest.fetched_count + " · 新增 " + latest.new_count + " · " + latest.duration_ms + "ms";
+          card.appendChild(run);
+        }
+        list.appendChild(card);
+      }
+    }
+
+    byId("login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      byId("login-error").textContent = "";
+      try {
+        const response = await fetch("/api/admin/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: byId("login-username").value, password: byId("login-password").value }),
+        });
+        if (!response.ok) throw new Error("用户名或密码错误");
+        const data = await response.json();
+        state.token = data.access_token;
+        sessionStorage.setItem("admin_token", state.token);
+        loginView.classList.add("hidden");
+        appView.classList.remove("hidden");
+        await loadPolicies("PENDING_REVIEW");
+        await loadSources();
+      } catch (error) { byId("login-error").textContent = error.message; }
+    });
+
+    byId("logout-button").addEventListener("click", logout);
+    byId("save-button").addEventListener("click", saveInterpretation);
+    byId("approve-button").addEventListener("click", () => review("APPROVE"));
+    byId("reject-button").addEventListener("click", () => review("REJECT"));
+    byId("retry-button").addEventListener("click", retryAi);
+    byId("unpublish-button").addEventListener("click", unpublishPolicy);
+    byId("refresh-sources").addEventListener("click", loadSources);
+    for (const button of document.querySelectorAll(".filter-button")) {
+      button.addEventListener("click", () => loadPolicies(button.dataset.status || ""));
+    }
+    if (state.token) {
+      loginView.classList.add("hidden");
+      appView.classList.remove("hidden");
+      loadPolicies("PENDING_REVIEW");
+      loadSources();
+    }
+  </script>
+</body>
+</html>

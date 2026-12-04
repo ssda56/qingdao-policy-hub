@@ -9,8 +9,14 @@
 
 | source_key | 入口 | 列表选择器 | 标题/日期选择器 | 分类 |
 | :--- | :--- | :--- | :--- | :--- |
-| `qingdao_zhufang_rczf` | `https://zhufang.qingdao.gov.cn/rczf/` | `div.event-content h4` | `a` / 无 | `rental_housing` |
+| `qingdao_zhufang_rczf` | `https://zhufang.qingdao.gov.cn/rczf` | `div.event-content h4` | `a` / 无 | `rental_housing` |
 | `qingdao_hrss_jycy` | `https://hrss.qingdao.gov.cn/zq_47/jycy_47/tzgg_47/` | `div.zjk.zcfgm div.listChangeDiv a` | `a[title]` / `em` | `employment` |
+| `qingdao_qd_jyzc` | `http://www.qingdao.gov.cn/zfwf/zdlyzl/jiuyefw/jyzc/` | `div.right_list_news ul li` | `a.name` / `span.dateTime` | `employment` |
+| `qingdao_qd_jyzxgg` | `http://www.qingdao.gov.cn/zfwf/zdlyzl/jiuyefw/zxgg/` | `div.right_list_news ul li` | `a.name` / `span.dateTime` | `employment` |
+| `qingdao_qd_zfzc` | `http://www.qingdao.gov.cn/zfwf/zdlyzl/zffw/zfzc/` | `div.right_list_news ul li` | `a.name` / `span.dateTime` | `housing_subsidy` |
+| `qingdao_qd_zfzxgg` | `http://www.qingdao.gov.cn/zfwf/zdlyzl/zffw/zxgg/` | `div.right_list_news ul li` | `a.name` / `span.dateTime` | `rental_housing` |
+
+目录页第 2–5 页使用 `index_1.shtml` … `index_4.shtml` 规律；以 `/` 结尾的 `base_url` 由采集器自动翻页，`/rczf` 单页源不追加页码。
 
 ## Multimodal Extraction Rules
 

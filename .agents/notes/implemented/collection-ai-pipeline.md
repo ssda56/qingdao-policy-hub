@@ -7,12 +7,14 @@
 ## 关键设计决策
 
 - **数据库驱动的声明式采集**：`policy_sources` 保存列表 URL、列表/标题/日期选择器；引擎按启用源顺序执行，标题关键词预过滤后再抓详情。URL 使用 `normalize_url`/`compute_url_hash`，标题使用 `compute_dedup_key`，形成双级去重。
+- **多页与源级配额**：以 `/` 结尾的 `base_url` 自动追加 `index_1.shtml`…`index_4.shtml`，CLI `--max-pages` 默认 3、允许 1–5 页；`--per-source-limit` 限制单源新增，`--source` 用于单源验证，避免配租公告源占满全局配额。
 - **content_hash 驱动的增量处理**：同一 URL 或标题已存在且 `content_hash` 未变化时跳过；正文变化才更新 `policies` 并将状态重置为 `DISCOVERED`，等待下一轮 AI 预解读。
 - **两级多模态路由**：HTML 正文不足 150 字且存在有效图片时走 `IMAGE`；存在 `.pdf`/`.docx` 附件时走 `ATTACHMENT`，PDF/DOCX 本地提取。PDF 提取正文不足 100 字时判定为扫描件，最多渲染前 4 页为 PNG data URL，再逐页交给 VLM。
 - **VLM 单图调用**：`VLMClient.extract_text_from_images` 每张图片单独请求，默认并发上限 3、最多 8 张，按输入顺序用双换行拼接，避免 qwen-vl-ocr 多图单轮不稳定。
 - **DeepSeek 兼容中转模型**：先尝试 `response_format=json_object`；上游返回 400/422 时自动去掉该参数，依赖系统提示词约束 JSON。响应支持 Markdown 代码围栏中的 JSON 剥离，解析后仍由 Pydantic v2 校验，最多追加 2 次带错误反馈的重试。
 - **状态机单向流转**：采集/更新为 `DISCOVERED`；调用前写 `AI_PROCESSING`；校验和入库成功写 `PENDING_REVIEW`；异常写 `AI_FAILED`。流水线没有任何写入 `PUBLISHED` 的分支。
-- **种子幂等**：`seed-sources` 按 `source_key` upsert 两个官方入口，不覆盖既有 `is_enabled` 人工开关。
+- **有界并发与进度**：`PIPELINE_AI_CONCURRENCY` 默认 3，每任务独立 `AsyncSession`，完成后输出 `[x/total] status=PENDING_REVIEW`；单任务异常隔离，失败只影响当前政策，并把 `AI_PROCESSING` 纳入下一轮恢复。
+- **种子幂等**：`seed-sources` 按 `source_key` upsert 六个官方入口，不覆盖既有 `is_enabled` 人工开关。
 
 ## 已否决的替代方案
 
@@ -20,6 +22,8 @@
 - **扫描 PDF 只把 PDF URL 当图片 URL**：已否决；视觉模型不能可靠读取 PDF 容器，改为本地渲染前 4 页后传 PNG data URL。
 - **采集到政策后自动发布**：已否决；必须经过管理员审核，流水线最多推进到 `PENDING_REVIEW`。
 - **本机 PaddleOCR**：继续维持初始化阶段的否决结论，扫描件交给外部 VLM，避免 2C4G 内存压力。
+- **多个 AI 任务共享一个 AsyncSession**：已否决；并发任务各用独立 session，避免同一连接上的事务互相阻塞。
+- **只靠单一配租公告源凑数量**：已否决；加入源级配额和就业/创业/住房政策源。
 
 ## 隐性不变量与踩坑记录
 
@@ -28,4 +32,6 @@
 - `collector_runs` 每个源独立记录；单个详情失败只标记 `PARTIAL`，源列表失败才标记 `FAILED` 并累加 `consecutive_failures`。
 - 目前只下载解析 `.pdf` 和 `.docx`；`.doc` 不强行解析，避免引入 LibreOffice 等重依赖。
 - 官方站点选择器属于外部易变契约；新增/变更源必须同时更新 `docs/policy-sources.md` 与种子，并先用小 `--limit` 验证。
-- 截至本笔记，香港 `qingdao_policy_dev` 实测首轮采集 3 条，3 条均进入 `PENDING_REVIEW`，0 条 `AI_FAILED`；流水线总耗时约 56.9 秒，采集阶段约 7.1 秒。
+- 香港 MySQL 在长事务/瞬断时曾产生 `2013 Lost connection` 和残留 InnoDB 锁；采集改为逐条提交、源状态更新失败只告警，AI 单任务失败隔离，并用 `AI_PROCESSING` 恢复未完成任务。
+- 批量实测应优先使用单源小批和较低 `PIPELINE_AI_CONCURRENCY`；代码默认 3 并发，但在香港链路不稳定时本轮实测降为 1 并发。
+- 截至本笔记，`qingdao_policy_dev` 共 45 条：3 条既有 `PUBLISHED` + 本轮新增 42 条 `PENDING_REVIEW`；分类为 employment 8、entrepreneurship 8、housing_subsidy 4、rental_housing 25。`vlm_triggered_count=0`，最终 `AI_FAILED=0`；有效批次累计约 896 秒，含网络重试的实际墙钟约 39 分钟。

@@ -179,3 +179,68 @@ async def test_collector_skips_unchanged_content_hash() -> None:
     assert run.fetched_count == 3
     assert run.new_count == 0
     assert not [item for item in session.added if isinstance(item, Policy)]
+
+
+class _PagedRequester:
+    def __init__(self) -> None:
+        self.requested: list[str] = []
+
+    async def fetch_text(self, url: str) -> str:
+        self.requested.append(url)
+        if url == "https://example.gov.cn/list/":
+            return '<div class="items"><a href="/a" title="高校毕业生就业补贴公告">A</a></div>'
+        if url == "https://example.gov.cn/list/index_1.shtml":
+            return '<div class="items"><a href="/b" title="高校毕业生创业补贴公告">B</a></div>'
+        return "<p>详情正文</p>"
+
+
+class _TwoSourceRequester:
+    async def fetch_text(self, url: str) -> str:
+        if url.endswith("/list/"):
+            return (
+                '<div class="items">'
+                '<a href="/a" title="高校毕业生就业补贴公告">A</a>'
+                '<a href="/b" title="高校毕业生创业补贴公告">B</a>'
+                "</div>"
+            )
+        return "<p>详情正文</p>"
+
+
+@pytest.mark.asyncio
+async def test_collector_fetches_multiple_pages() -> None:
+    source = _source(id=1)
+    session = _FakeSession([source])
+    requester = _PagedRequester()
+    collector = PolicyCollector(
+        session,  # type: ignore[arg-type]
+        requester,  # type: ignore[arg-type]
+        _FakeExtractor(),  # type: ignore[arg-type]
+        keywords=("高校毕业生",),
+        excluded_keywords=(),
+    )
+    report = await collector.collect(2, per_source_limit=2, max_pages=2)
+    run = next(item for item in session.added if isinstance(item, CollectorRun))
+    assert report.created_count == 2
+    assert report.fetched_count == 2
+    assert "https://example.gov.cn/list/index_1.shtml" in requester.requested
+    assert run.fetched_count == 2
+    assert run.new_count == 2
+
+
+@pytest.mark.asyncio
+async def test_per_source_limit_prevents_one_source_dominating() -> None:
+    sources = [
+        _source(id=1, source_key="source-one", base_url="https://one.example/list/"),
+        _source(id=2, source_key="source-two", base_url="https://two.example/list/"),
+    ]
+    session = _FakeSession(sources)
+    collector = PolicyCollector(
+        session,  # type: ignore[arg-type]
+        _TwoSourceRequester(),  # type: ignore[arg-type]
+        _FakeExtractor(),  # type: ignore[arg-type]
+        keywords=("高校毕业生",),
+        excluded_keywords=(),
+    )
+    report = await collector.collect(5, per_source_limit=1, max_pages=1)
+    assert report.created_count == 2
+    assert report.per_source_created == {"source-one": 1, "source-two": 1}

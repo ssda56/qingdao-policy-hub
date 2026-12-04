@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -43,9 +44,11 @@ class CollectionReport:
     created_count: int = 0
     updated_count: int = 0
     skipped_count: int = 0
+    vlm_triggered_count: int = 0
     failed_items: int = 0
     failed_sources: int = 0
     policy_ids: list[int] = field(default_factory=list)
+    per_source_created: dict[str, int] = field(default_factory=dict)
     duration_ms: int = 0
 
 
@@ -122,8 +125,17 @@ def parse_source_links(
     return links
 
 
+def _page_url(base_url: str, page: int) -> str | None:
+    """Qingdao government list pages expose page 2+ as index_1.shtml, index_2.shtml..."""
+    if page <= 1:
+        return base_url
+    if not base_url.endswith("/"):
+        return None
+    return urljoin(base_url, f"index_{page - 1}.shtml")
+
+
 class PolicyCollector:
-    """Declarative collector that persists policy rows and per-source run logs."""
+    """Declarative collector with multi-page paging, keyword filters and per-source quota."""
 
     def __init__(
         self,
@@ -139,30 +151,38 @@ class PolicyCollector:
         self._extractor = extractor
         self._keywords = keywords or _keyword_list(settings.collector_keywords)
         self._excluded = excluded_keywords or _keyword_list(settings.collector_excluded_keywords)
+        self._default_max_pages = settings.collector_max_pages
 
-    async def collect(self, limit: int) -> CollectionReport:
+    async def collect(
+        self,
+        limit: int,
+        per_source_limit: int | None = None,
+        source_key: str | None = None,
+        max_pages: int | None = None,
+    ) -> CollectionReport:
         report = CollectionReport()
         if limit <= 0:
             return report
         started = monotonic()
         remaining = limit
-        sources = (
-            (
-                await self._session.execute(
-                    select(PolicySource)
-                    .where(PolicySource.is_enabled.is_(True))
-                    .order_by(PolicySource.id)
-                )
-            )
-            .scalars()
-            .all()
+        page_limit = max(1, max_pages or self._default_max_pages)
+        source_limit = max(1, per_source_limit or limit)
+        stmt = (
+            select(PolicySource).where(PolicySource.is_enabled.is_(True)).order_by(PolicySource.id)
         )
+        if source_key:
+            stmt = stmt.where(PolicySource.source_key == source_key)
+        sources = (await self._session.execute(stmt)).scalars().all()
         for source in sources:
             if remaining <= 0:
                 break
             report.sources_processed += 1
+            source_id = source.id
+            source_key = source.source_key
+            initial_failures = source.consecutive_failures or 0
+            source_remaining = source_limit
             run = CollectorRun(
-                source_id=source.id,
+                source_id=source_id,
                 status="RUNNING",
                 fetched_count=0,
                 new_count=0,
@@ -174,89 +194,115 @@ class PolicyCollector:
             await self._session.flush()
             source_started = monotonic()
             item_errors: list[str] = []
+            pages_fetched = 0
             try:
-                html = await self._requester.fetch_text(source.base_url)
-                links = parse_source_links(
-                    html,
-                    source,
-                    self._keywords,
-                    self._excluded,
-                )
-                run.fetched_count = len(links)
-                report.fetched_count += len(links)
-                for link in links:
-                    if remaining <= 0:
+                for page in range(1, page_limit + 1):
+                    if remaining <= 0 or source_remaining <= 0:
+                        break
+                    page_url = _page_url(source.base_url, page)
+                    if page_url is None:
                         break
                     try:
-                        detail_html = await self._requester.fetch_text(link.url)
-                        document = await self._extractor.extract(detail_html, link.url)
+                        html = await self._requester.fetch_text(page_url)
                     except Exception as exc:
-                        report.failed_items += 1
-                        item_errors.append(f"{link.url}: {type(exc).__name__}: {exc}")
+                        if page == 1:
+                            raise
+                        item_errors.append(f"page {page}: {type(exc).__name__}: {exc}")
                         logger.warning(
-                            "policy_detail_failed",
-                            source_key=source.source_key,
-                            url=link.url,
+                            "source_page_failed",
+                            source_key=source_key,
+                            page=page,
                             error=type(exc).__name__,
                         )
-                        continue
-                    content_hash = compute_content_hash(document.plain_text)
-                    url_hash = compute_url_hash(link.url)
-                    dedup_key = compute_dedup_key(link.title)
-                    existing = (
-                        (
-                            await self._session.execute(
-                                select(Policy)
-                                .where(
-                                    or_(
-                                        Policy.url_hash == url_hash,
-                                        Policy.dedup_key == dedup_key,
-                                    )
-                                )
-                                .limit(1)
-                            )
-                        )
-                        .scalars()
-                        .first()
+                        break
+                    pages_fetched += 1
+                    links = parse_source_links(
+                        html,
+                        source,
+                        self._keywords,
+                        self._excluded,
                     )
-                    if existing is not None and existing.content_hash == content_hash:
-                        report.skipped_count += 1
-                        continue
-                    if existing is None:
-                        policy = Policy(
-                            source_id=source.id,
-                            url_hash=url_hash,
-                            dedup_key=dedup_key,
-                            title=link.title,
-                            original_url=link.url,
-                            content_type=document.content_type.value,
-                            media_urls=list(document.media_urls),
-                            raw_content=document.plain_text,
-                            content_hash=content_hash,
-                            status=PolicyStatus.DISCOVERED.value,
+                    run.fetched_count = (run.fetched_count or 0) + len(links)
+                    report.fetched_count += len(links)
+                    for link in links:
+                        if remaining <= 0 or source_remaining <= 0:
+                            break
+                        try:
+                            detail_html = await self._requester.fetch_text(link.url)
+                            document = await self._extractor.extract(detail_html, link.url)
+                        except Exception as exc:
+                            report.failed_items += 1
+                            item_errors.append(f"{link.url}: {type(exc).__name__}: {exc}")
+                            logger.warning(
+                                "policy_detail_failed",
+                                source_key=source_key,
+                                url=link.url,
+                                error=type(exc).__name__,
+                            )
+                            continue
+                        content_hash = compute_content_hash(document.plain_text)
+                        url_hash = compute_url_hash(link.url)
+                        dedup_key = compute_dedup_key(link.title)
+                        existing = (
+                            (
+                                await self._session.execute(
+                                    select(Policy)
+                                    .where(
+                                        or_(
+                                            Policy.url_hash == url_hash,
+                                            Policy.dedup_key == dedup_key,
+                                        )
+                                    )
+                                    .limit(1)
+                                )
+                            )
+                            .scalars()
+                            .first()
                         )
-                        self._session.add(policy)
-                        await self._session.flush()
-                        run.new_count = (run.new_count or 0) + 1
-                        report.created_count += 1
-                    else:
-                        existing.source_id = source.id
-                        existing.url_hash = url_hash
-                        existing.dedup_key = dedup_key
-                        existing.title = link.title
-                        existing.original_url = link.url
-                        existing.content_type = document.content_type.value
-                        existing.media_urls = list(document.media_urls)
-                        existing.raw_content = document.plain_text
-                        existing.content_hash = content_hash
-                        existing.status = PolicyStatus.DISCOVERED.value
-                        await self._session.flush()
-                        policy = existing
-                        report.updated_count += 1
-                    report.policy_ids.append(policy.id)
-                    remaining -= 1
-                    if document.needs_vlm:
-                        run.vlm_triggered_count = (run.vlm_triggered_count or 0) + 1
+                        if existing is not None and existing.content_hash == content_hash:
+                            report.skipped_count += 1
+                            continue
+                        if existing is None:
+                            policy = Policy(
+                                source_id=source_id,
+                                url_hash=url_hash,
+                                dedup_key=dedup_key,
+                                title=link.title,
+                                original_url=link.url,
+                                content_type=document.content_type.value,
+                                media_urls=list(document.media_urls),
+                                raw_content=document.plain_text,
+                                content_hash=content_hash,
+                                status=PolicyStatus.DISCOVERED.value,
+                            )
+                            self._session.add(policy)
+                            await self._session.flush()
+                            run.new_count = (run.new_count or 0) + 1
+                            report.created_count += 1
+                        else:
+                            existing.source_id = source_id
+                            existing.url_hash = url_hash
+                            existing.dedup_key = dedup_key
+                            existing.title = link.title
+                            existing.original_url = link.url
+                            existing.content_type = document.content_type.value
+                            existing.media_urls = list(document.media_urls)
+                            existing.raw_content = document.plain_text
+                            existing.content_hash = content_hash
+                            existing.status = PolicyStatus.DISCOVERED.value
+                            await self._session.flush()
+                            policy = existing
+                            report.updated_count += 1
+                        report.policy_ids.append(policy.id)
+                        report.per_source_created[source_key] = (
+                            report.per_source_created.get(source_key, 0) + 1
+                        )
+                        remaining -= 1
+                        source_remaining -= 1
+                        if document.needs_vlm:
+                            run.vlm_triggered_count = (run.vlm_triggered_count or 0) + 1
+                            report.vlm_triggered_count += 1
+                        await self._session.commit()
                 if item_errors:
                     run.status = "PARTIAL"
                     run.error_message = "; ".join(item_errors)[:2000]
@@ -264,18 +310,36 @@ class PolicyCollector:
                     run.status = "SUCCESS"
                 source.last_success_at = datetime.now()
                 source.consecutive_failures = 0
+                logger.info(
+                    "source_collection_finished",
+                    source_key=source_key,
+                    pages=pages_fetched,
+                    fetched=run.fetched_count,
+                    new=run.new_count,
+                )
             except Exception as exc:
                 run.status = "FAILED"
                 run.error_message = f"{type(exc).__name__}: {exc}"[:2000]
-                source.consecutive_failures = (source.consecutive_failures or 0) + 1
+                with contextlib.suppress(Exception):
+                    source.consecutive_failures = initial_failures + 1
                 report.failed_sources += 1
                 logger.warning(
                     "source_collection_failed",
-                    source_key=source.source_key,
+                    source_key=source_key,
                     error=type(exc).__name__,
                 )
             finally:
                 run.duration_ms = int((monotonic() - source_started) * 1000)
-                await self._session.commit()
+                try:
+                    await self._session.commit()
+                except Exception as exc:
+                    await self._session.rollback()
+                    report.failed_sources += 1
+                    logger.warning(
+                        "collector_run_update_failed",
+                        source_key=source_key,
+                        error=type(exc).__name__,
+                    )
+                    break
         report.duration_ms = int((monotonic() - started) * 1000)
         return report

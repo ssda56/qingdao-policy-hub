@@ -34,7 +34,7 @@ Standing operating orders for AI coding assistants in `qingdao-policy-hub`. Keep
 
 * **Boundary safety**: treat scraped HTML, PDF/DOCX attachments, VLM transcripts, DeepSeek JSON outputs, and user questionnaire payloads as untrusted input—validate strictly with Pydantic v2 models rather than raw dicts or unchecked casts. Never interpolate user inputs into SQL or render unescaped HTML.
 
-* **State machine & idempotency**: enforce valid policy transitions (`DISCOVERED` -> `AI_PROCESSING` -> `PENDING_REVIEW` -> `PUBLISHED` / `REJECTED` / `EXPIRED`, with `AI_FAILED` for retryable errors). Never auto-publish scraped policies without admin review, never allow manual policy creation endpoints, and preserve `url_hash`, `dedup_key`, `content_hash`, and `UNIQUE(policy_id, subscription_id)` idempotency invariants.
+* **State machine & idempotency**: enforce valid policy transitions (`DISCOVERED` -> `AI_PROCESSING` -> `PENDING_REVIEW` -> `PUBLISHED` / `REJECTED` / `EXPIRED`, with `AI_FAILED` for retryable errors). An explicit admin unpublish transition is allowed only as `PUBLISHED` -> `PENDING_REVIEW`, must write an audit log, and must invalidate the public cache. Never auto-publish scraped policies without admin review, never allow manual policy creation endpoints, and preserve `url_hash`, `dedup_key`, `content_hash`, and `UNIQUE(policy_id, subscription_id)` idempotency invariants.
 
 * **One home per fact**: product behavior -> `README.md`; architecture, schema & cloud topology -> `ARCHITECTURE.md`; standing AI rules -> `AGENTS.md`; design rationales, trade-offs, and rejected alternatives -> `.agents/notes/`. Link across tiers instead of duplicating.
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from cachetools import TTLCache
 from pydantic import BaseModel, Field
@@ -38,6 +39,8 @@ class PublishedPolicySnapshot:
     req_hukou: bool
     req_no_housing: bool
     max_age: int | None
+    published_at: datetime | None = None
+    deadline_at: datetime | None = None
 
 
 def policy_matches_user(policy: PublishedPolicySnapshot, user: QuestionnaireInput) -> bool:
