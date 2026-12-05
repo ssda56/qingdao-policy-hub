@@ -8,6 +8,9 @@
 
 - **数据库驱动的声明式采集**：`policy_sources` 保存列表 URL、列表/标题/日期选择器；引擎按启用源顺序执行，标题关键词预过滤后再抓详情。URL 使用 `normalize_url`/`compute_url_hash`，标题使用 `compute_dedup_key`，形成双级去重。
 - **多页与源级配额**：以 `/` 结尾的 `base_url` 自动追加 `index_1.shtml`…`index_4.shtml`，CLI `--max-pages` 默认 3、允许 1–5 页；`--per-source-limit` 限制单源新增，`--source` 用于单源验证，避免配租公告源占满全局配额。
+- **图解类标题放行**：普通标题仍走原有主题关键词；含“图解/一图读懂/图文解读/图片解读/政策解读”且同时含青年就业/创业/人才/住房/补贴/公积金等主题词时放行，黑名单仍优先。
+- **正文容器优先**：详情页优先定位 `#zoom`、`.TRS_Editor`、`.article-content`、`.detail-content`、`.content_box` 等容器，剔除导航、页脚、侧栏、无障碍标记和有效性元数据表；短正文或图解标题配合正文图片时强制 `IMAGE`。
+- **图片下载与 VLM 输入**：正文容器图片兼容 `src`/`data-src`/`data-original`；调用 VLM 前通过 `PoliteRequester` 带详情页 Referer 下载并转成 `data:image/...;base64,...`，原始 URL 仍保存在 `media_urls`。
 - **content_hash 驱动的增量处理**：同一 URL 或标题已存在且 `content_hash` 未变化时跳过；正文变化才更新 `policies` 并将状态重置为 `DISCOVERED`，等待下一轮 AI 预解读。
 - **官网有效性前置过滤**：详情页进入 VLM/正文清洗前，先解析 `有效性`/`时效性`/`文件状态` 元数据及标题中的 `已失效`/`已废止`；失效新条目直接跳过，已存在的 `PENDING_REVIEW`/`PUBLISHED` 条目转 `EXPIRED` 并写 `AUTO_EXPIRE` 审计。
 - **截止日期回填**：DeepSeek 可选返回 `deadline_date`，流水线写入 `policies.deadline_at`（按当天 23:59:59 处理）；已过截止日期的政策直接进入 `EXPIRED`，不进入待审核。
@@ -36,6 +39,8 @@
 - 目前只下载解析 `.pdf` 和 `.docx`；`.doc` 不强行解析，避免引入 LibreOffice 等重依赖。
 - 官方站点选择器属于外部易变契约；新增/变更源必须同时更新 `docs/policy-sources.md` 与种子，并先用小 `--limit` 验证。
 - 有效性元数据表格的键可能出现在 `th`/`td` 相邻单元格或同一单元格文本中；解析必须同时覆盖两种情况，且失效判断要先于 VLM 附件提取。
+- 青岛政务网图文页的整页文本包含导航/页脚，不能直接用整页长度判断正文；`div.content_box` 等正文容器和 `qxsc.png`/`sc.png` 工具图标的过滤是实测踩坑点。
+- `qd_zfzxgg` 定向实测：处理 5 条，3 条触发真实 qwen-vl-ocr；3 条 `content_type=IMAGE`、`PENDING_REVIEW`，每条媒体列表只保留 1 张正文图片，`failed=0`。qdgjj 页面正文容器为 `.detailcontent`/`.news-content`，不能回退整页。
 - 香港 MySQL 在长事务/瞬断时曾产生 `2013 Lost connection` 和残留 InnoDB 锁；采集改为逐条提交、源状态更新失败只告警，AI 单任务失败隔离，并用 `AI_PROCESSING` 恢复未完成任务。
 - 批量实测应优先使用单源小批和较低 `PIPELINE_AI_CONCURRENCY`；代码默认 3 并发，但在香港链路不稳定时本轮实测降为 1 并发。
 - 截至本笔记，`qingdao_policy_dev` 共 45 条；当前状态为 `PUBLISHED` 18、`PENDING_REVIEW` 7、`REJECTED` 16、`EXPIRED` 4。`check-validity` 实测扫描 29 条、命中失效 4 条并全部转 `EXPIRED`，`AUTO_EXPIRE` 审计 4 条、抓取错误 0、耗时约 13.5 秒；`vlm_triggered_count=0`。

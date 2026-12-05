@@ -126,7 +126,7 @@ class _FakeRequester:
 
 
 class _FakeExtractor:
-    async def extract(self, html: str, page_url: str) -> ExtractedDocument:
+    async def extract(self, html: str, page_url: str, title: str = "") -> ExtractedDocument:
         return ExtractedDocument(
             content_type=ContentType.TEXT,
             plain_text="详情正文" * 80,
@@ -264,7 +264,7 @@ class _InvalidRequester:
 
 
 class _ExplodingExtractor:
-    async def extract(self, html: str, page_url: str) -> ExtractedDocument:
+    async def extract(self, html: str, page_url: str, title: str = "") -> ExtractedDocument:
         raise AssertionError("extractor must not be called for invalid policy")
 
 
@@ -312,3 +312,19 @@ async def test_existing_invalid_policy_is_auto_expired_with_audit() -> None:
     assert audit.reviewer == "system"
     assert audit.from_status == "PENDING_REVIEW"
     assert audit.to_status == "EXPIRED"
+
+
+def test_graphic_title_passes_when_theme_context_is_present() -> None:
+    html = """
+    <div class="items">
+      <a href="/graphic" title="一图读懂青岛市住房公积金缴存使用政策">图解</a>
+      <a href="/noise" title="一图读懂招聘会活动安排">招聘</a>
+    </div>
+    """
+    links = parse_source_links(
+        html,
+        _source(),
+        keywords=("高校毕业生",),
+        excluded_keywords=("招聘",),
+    )
+    assert [link.url for link in links] == ["https://example.gov.cn/graphic"]

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import mimetypes
 import re
 from dataclasses import dataclass
 from urllib.parse import urljoin
@@ -10,6 +11,7 @@ from urllib.parse import urljoin
 import pdfplumber
 import structlog
 from bs4 import BeautifulSoup
+from bs4.element import Tag
 from docx import Document
 
 from app.ai.clients import VLMClient
@@ -19,11 +21,36 @@ from app.db.models import ContentType
 
 logger = structlog.get_logger(__name__)
 
-IGNORED_IMAGE_KEYWORDS = ("qrcode", "qr_", "ewm", "logo", "icon", "banner", "share", "weixin")
+IGNORED_IMAGE_KEYWORDS = (
+    "qrcode",
+    "qr_",
+    "ewm",
+    "logo",
+    "icon",
+    "banner",
+    "share",
+    "weixin",
+    "qxsc",
+    "/sc.png",
+)
 ATTACHMENT_SUFFIXES = (".pdf", ".docx")
 MAX_ATTACHMENTS = 5
 MAX_PDF_PAGES_TO_VLM = 4
 SCANNED_PDF_MIN_TEXT_CHARS = 100
+MAX_VLM_IMAGES = 8
+MAX_IMAGE_BYTES = 8_000_000
+CONTENT_SELECTORS = (
+    "#zoom",
+    ".TRS_Editor",
+    ".article-content",
+    ".detail-content",
+    ".content_box",
+    ".detailcontent",
+    ".news-content",
+    ".article_con",
+    "article",
+)
+GRAPHIC_TITLE_SIGNALS = ("图解", "一图读懂", "图文解读", "图片解读")
 VALIDITY_FIELDS = ("有效性", "时效性", "文件状态")
 INVALID_STATUS_VALUES = ("失效", "已失效", "废止", "已废止", "过期", "已过期")
 INVALID_TITLE_VALUES = ("已废止", "已失效")
@@ -73,31 +100,79 @@ def extract_policy_validity(html: str, title: str = "") -> PolicyValidity:
     return PolicyValidity(False)
 
 
+def _clean_content_container(container: Tag) -> None:
+    for tag in container.find_all(["nav", "aside", "footer", "header"]):
+        tag.decompose()
+    for tag in list(container.find_all(True)):
+        if tag.get("role") == "navigation" or tag.get("aria-hidden") == "true":
+            tag.decompose()
+    for tag in container.find_all(
+        class_=re.compile(
+            r"(nav|sidebar|breadcrumb|crumb|access|footer|header|share|toolbar)", re.I
+        )
+    ):
+        tag.decompose()
+    for table in container.find_all("table"):
+        table_text = table.get_text(" ", strip=True)
+        if any(field in table_text for field in VALIDITY_FIELDS):
+            table.decompose()
+
+
+def _find_content_container(soup: BeautifulSoup) -> Tag:
+    candidates = [node for selector in CONTENT_SELECTORS for node in soup.select(selector)]
+    if not candidates:
+        return soup
+    return max(candidates, key=lambda node: len(node.get_text(" ", strip=True)))
+
+
+def _image_source(img: Tag) -> str:
+    for attribute in ("data-src", "data-original", "src"):
+        value = str(img.get(attribute, "")).strip()
+        if value:
+            return value
+    return ""
+
+
 def extract_detail_assets(
     html: str,
     page_url: str,
     min_text_chars: int = 150,
+    title: str = "",
 ) -> ExtractedDocument:
     """Inspect policy detail HTML and route between TEXT, IMAGE (VLM), and ATTACHMENT."""
     soup = BeautifulSoup(html, "lxml")
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
 
-    text = " ".join(soup.get_text(" ", strip=True).split())
+    container = _find_content_container(soup)
+    if container is not soup:
+        _clean_content_container(container)
+    text = " ".join(container.get_text(" ", strip=True).split())
 
     attachments: list[str] = []
-    for link in soup.find_all("a", href=True):
+    for link in container.find_all("a", href=True):
         href = str(link["href"]).strip()
         if href.lower().endswith(ATTACHMENT_SUFFIXES):
             attachments.append(urljoin(page_url, href))
 
     images: list[str] = []
-    for img in soup.find_all("img", src=True):
-        src = str(img["src"]).strip()
+    for img in container.find_all("img"):
+        src = _image_source(img)
         lower = src.lower()
-        if not src or any(kw in lower for kw in IGNORED_IMAGE_KEYWORDS):
+        if not src or src.startswith("data:"):
+            continue
+        if any(kw in lower for kw in IGNORED_IMAGE_KEYWORDS):
             continue
         images.append(urljoin(page_url, src))
+
+    graphic_title = any(signal in title for signal in GRAPHIC_TITLE_SIGNALS)
+    if images and (graphic_title or len(text) < min_text_chars):
+        return ExtractedDocument(
+            content_type=ContentType.IMAGE,
+            plain_text=text,
+            media_urls=images,
+            needs_vlm=True,
+        )
 
     if len(text) >= min_text_chars:
         return ExtractedDocument(
@@ -113,14 +188,6 @@ def extract_detail_assets(
             plain_text=text,
             media_urls=attachments,
             needs_vlm=False,
-        )
-
-    if images:
-        return ExtractedDocument(
-            content_type=ContentType.IMAGE,
-            plain_text=text,
-            media_urls=images,
-            needs_vlm=True,
         )
 
     return ExtractedDocument(
@@ -179,18 +246,43 @@ class MultimodalExtractor:
         self._vlm = vlm_client
         self._min_text_chars = min_text_chars or settings.multimodal_min_text_chars
 
-    async def extract(self, html: str, page_url: str) -> ExtractedDocument:
-        route = extract_detail_assets(html, page_url, self._min_text_chars)
+    async def extract(self, html: str, page_url: str, title: str = "") -> ExtractedDocument:
+        route = extract_detail_assets(html, page_url, self._min_text_chars, title=title)
         if route.content_type == ContentType.TEXT:
             return route
         if route.content_type == ContentType.IMAGE:
-            return await self._extract_images(route)
+            return await self._extract_images(route, page_url)
         return await self._extract_attachments(route)
 
-    async def _extract_images(self, route: ExtractedDocument) -> ExtractedDocument:
+    async def _extract_images(
+        self,
+        route: ExtractedDocument,
+        page_url: str,
+    ) -> ExtractedDocument:
         if self._vlm is None or not route.media_urls:
             return route
-        vlm_text = await self._vlm.extract_text_from_images(route.media_urls)
+        vlm_inputs: list[str] = []
+        for image_url in route.media_urls[:MAX_VLM_IMAGES]:
+            try:
+                data = await self._requester.fetch_bytes(
+                    image_url,
+                    max_bytes=MAX_IMAGE_BYTES,
+                    referer=page_url,
+                )
+                mime = mimetypes.guess_type(image_url.split("?", 1)[0])[0] or "image/jpeg"
+                if not mime.startswith("image/"):
+                    continue
+                encoded = base64.b64encode(data).decode("ascii")
+                vlm_inputs.append(f"data:{mime};base64,{encoded}")
+            except Exception as exc:
+                logger.warning(
+                    "policy_image_download_failed",
+                    url=image_url,
+                    error=type(exc).__name__,
+                )
+        if not vlm_inputs:
+            return route
+        vlm_text = await self._vlm.extract_text_from_images(vlm_inputs)
         return ExtractedDocument(
             content_type=ContentType.IMAGE,
             plain_text=_join_text(route.plain_text, vlm_text),

@@ -16,10 +16,15 @@ from app.extractors.multimodal import (
 class FakeRequester:
     def __init__(self, payloads: dict[str, bytes]) -> None:
         self.payloads = payloads
-        self.requested: list[str] = []
+        self.requested: list[tuple[str, str | None]] = []
 
-    async def fetch_bytes(self, url: str) -> bytes:
-        self.requested.append(url)
+    async def fetch_bytes(
+        self,
+        url: str,
+        max_bytes: int = 25_000_000,
+        referer: str | None = None,
+    ) -> bytes:
+        self.requested.append((url, referer))
         return self.payloads[url]
 
 
@@ -58,8 +63,13 @@ def test_router_routes_short_image_page_to_vlm() -> None:
 
 
 @pytest.mark.asyncio
-async def test_image_page_calls_vlm_per_image() -> None:
-    requester = FakeRequester({})
+async def test_image_page_downloads_with_referer_and_sends_data_urls() -> None:
+    requester = FakeRequester(
+        {
+            "https://example.gov.cn/1.png": b"first-image",
+            "https://example.gov.cn/2.png": b"second-image",
+        }
+    )
     vlm = FakeVLM()
     extractor = MultimodalExtractor(requester, vlm)  # type: ignore[arg-type]
     document = await extractor.extract(
@@ -67,7 +77,17 @@ async def test_image_page_calls_vlm_per_image() -> None:
         "https://example.gov.cn/page",
     )
     assert document.content_type == ContentType.IMAGE
-    assert vlm.calls == [["https://example.gov.cn/1.png", "https://example.gov.cn/2.png"]]
+    assert requester.requested == [
+        ("https://example.gov.cn/1.png", "https://example.gov.cn/page"),
+        ("https://example.gov.cn/2.png", "https://example.gov.cn/page"),
+    ]
+    assert len(vlm.calls) == 1
+    assert vlm.calls[0][0].startswith("data:image/png;base64,")
+    assert vlm.calls[0][1].startswith("data:image/png;base64,")
+    assert document.media_urls == [
+        "https://example.gov.cn/1.png",
+        "https://example.gov.cn/2.png",
+    ]
     assert document.plain_text.endswith("VLM识别正文")
 
 
@@ -132,3 +152,76 @@ def test_validity_title_explicitly_marks_invalid() -> None:
     validity = extract_policy_validity("<p>正文</p>", "关于某政策已废止的通知")
     assert validity.is_invalid is True
     assert validity.field == "标题"
+
+
+def test_content_container_short_body_with_navigation_and_lazy_image() -> None:
+    html = """
+    <html><body>
+      <header><a href="/">首页</a><span>导航菜单</span></header>
+      <div class="content_box">
+        <p>短导语</p>
+        <img data-src="./W020260303526993970694.jpg" src="/placeholder.png">
+      </div>
+      <footer><p>版权所有 备案信息</p></footer>
+    </body></html>
+    """
+    route = extract_detail_assets(
+        html,
+        "http://www.qingdao.gov.cn/zwgk/xxgk/gjjgl/gkml/gzxx/202603/t20260303.shtml",
+        min_text_chars=150,
+        title="一图读懂青岛市住房公积金缴存使用政策",
+    )
+    assert route.content_type == ContentType.IMAGE
+    assert route.needs_vlm is True
+    assert "导航菜单" not in route.plain_text
+    assert "版权所有" not in route.plain_text
+    assert route.media_urls == [
+        "http://www.qingdao.gov.cn/zwgk/xxgk/gjjgl/gkml/gzxx/202603/W020260303526993970694.jpg"
+    ]
+
+
+def test_graphic_title_forces_image_even_with_long_content() -> None:
+    html = (
+        """
+    <div class="content_box">
+      <p>"""
+        + "政策正文" * 100
+        + """</p>
+      <img data-original="./content.jpg">
+    </div>
+    """
+    )
+    route = extract_detail_assets(
+        html,
+        "https://example.gov.cn/policy",
+        min_text_chars=150,
+        title="【图片解读】青岛市青年人才住房政策",
+    )
+    assert route.content_type == ContentType.IMAGE
+    assert route.needs_vlm is True
+    assert route.media_urls == ["https://example.gov.cn/content.jpg"]
+
+
+def test_qdgjj_detailcontent_excludes_footer_images() -> None:
+    html = """
+    <html><body>
+      <div class="nav"><img src="../../images/headerbg1.jpg"></div>
+      <div class="detailcontent">
+        <p>短导语</p>
+        <img src="./W020250826592676316058.jpg">
+      </div>
+      <div class="bt-footer">
+        <img src="../../images/beian.png">
+        <img src="../../images/wx.jpg">
+      </div>
+    </body></html>
+    """
+    route = extract_detail_assets(
+        html,
+        "https://www.qdgjj.com/gzdt_108/202508/t20250826.shtml",
+        min_text_chars=150,
+        title="【图解公积金】单位公积金经办人线上变更指南",
+    )
+    assert route.content_type == ContentType.IMAGE
+    assert route.needs_vlm is True
+    assert route.media_urls == ["https://www.qdgjj.com/gzdt_108/202508/W020250826592676316058.jpg"]

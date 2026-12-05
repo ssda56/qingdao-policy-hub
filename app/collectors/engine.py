@@ -30,6 +30,36 @@ logger = structlog.get_logger(__name__)
 
 DATE_RE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})")
 DATE_SUFFIX_RE = re.compile(r"\s*[\[【(（]?\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?[\]】)）]?\s*$")
+GRAPHIC_SIGNAL_KEYWORDS = ("图解", "一图读懂", "图文解读", "图片解读", "政策解读")
+GRAPHIC_CONTEXT_KEYWORDS = (
+    "青年",
+    "高校",
+    "毕业生",
+    "就业",
+    "创业",
+    "人才",
+    "住房",
+    "补贴",
+    "租赁",
+    "保障",
+    "公积金",
+    "安居",
+    "购房",
+)
+
+
+def _title_is_relevant(
+    title: str,
+    keywords: tuple[str, ...],
+    excluded_keywords: tuple[str, ...],
+) -> bool:
+    if any(keyword in title for keyword in excluded_keywords):
+        return False
+    if not keywords or any(keyword in title for keyword in keywords):
+        return True
+    return any(signal in title for signal in GRAPHIC_SIGNAL_KEYWORDS) and any(
+        context in title for context in GRAPHIC_CONTEXT_KEYWORDS
+    )
 
 
 @dataclass(frozen=True)
@@ -109,9 +139,7 @@ def parse_source_links(
         title = _extract_title(item, link, source.title_selector)
         if not title:
             continue
-        if keywords and not any(keyword in title for keyword in keywords):
-            continue
-        if any(keyword in title for keyword in excluded_keywords):
+        if not _title_is_relevant(title, keywords, excluded_keywords):
             continue
         url_hash = compute_url_hash(url)
         dedup_key = compute_dedup_key(title)
@@ -286,7 +314,9 @@ class PolicyCollector:
                             )
                             continue
                         try:
-                            document = await self._extractor.extract(detail_html, link.url)
+                            document = await self._extractor.extract(
+                                detail_html, link.url, link.title
+                            )
                         except Exception as exc:
                             report.failed_items += 1
                             item_errors.append(f"{link.url}: {type(exc).__name__}: {exc}")

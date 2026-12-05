@@ -60,12 +60,18 @@ class PoliteRequester:
                     await asyncio.sleep(float(attempt))
         raise RuntimeError(f"Failed to fetch {url}: {last_err}")
 
-    async def fetch_bytes(self, url: str, max_bytes: int = 25_000_000) -> bytes:
+    async def fetch_bytes(
+        self,
+        url: str,
+        max_bytes: int = 25_000_000,
+        referer: str | None = None,
+    ) -> bytes:
         await self._warmup(url)
         last_err: Exception | None = None
         for attempt in range(1, self._max_retries + 1):
             try:
-                resp = await self._client.get(url)
+                headers = {"Referer": referer} if referer else None
+                resp = await self._client.get(url, headers=headers)
                 resp.raise_for_status()
                 if len(resp.content) > max_bytes:
                     raise ValueError(f"Response for {url} exceeds {max_bytes} bytes")
